@@ -1,0 +1,96 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Res,
+  UploadedFiles,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
+import { Response } from 'express';
+import { AnnouncementsService } from './announcements.service';
+import {
+  CreateAnnouncementDto,
+  QueryAnnouncementsDto,
+} from './dto/create-announcement.dto';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { Role } from '../../common/constants/roles.constant';
+import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
+
+@ApiTags('Announcements')
+@ApiBearerAuth('access-token')
+@Controller('announcements')
+export class AnnouncementsController {
+  constructor(private readonly announcementsService: AnnouncementsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Listar comunicados (filtros + paginación)' })
+  findAll(@Query() query: QueryAnnouncementsDto, @CurrentUser() user: JwtPayload) {
+    return this.announcementsService.findAll(query, user.sub, user.role);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Obtener comunicado por ID' })
+  findOne(@Param('id') id: string) {
+    return this.announcementsService.findOne(id);
+  }
+
+  @Post()
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Crear comunicado (solo ADMIN)' })
+  create(@Body() dto: CreateAnnouncementDto, @CurrentUser() user: JwtPayload) {
+    return this.announcementsService.create(dto, user.sub);
+  }
+
+  @Put(':id')
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Actualizar comunicado (solo ADMIN)' })
+  update(@Param('id') id: string, @Body() dto: Partial<CreateAnnouncementDto>) {
+    return this.announcementsService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Eliminar comunicado (solo ADMIN)' })
+  remove(@Param('id') id: string) {
+    return this.announcementsService.remove(id);
+  }
+
+  @Patch(':id/read')
+  @ApiOperation({ summary: 'Marcar comunicado como leído' })
+  markRead(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.announcementsService.markRead(id, user.sub);
+  }
+
+  @Post(':id/attachments')
+  @Roles(Role.ADMIN)
+  @UseInterceptors(FilesInterceptor('files', 5, { limits: { fileSize: 20 * 1024 * 1024 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Subir adjuntos al comunicado' })
+  uploadAttachments(
+    @Param('id') id: string,
+    @UploadedFiles() files: Express.Multer.File[],
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.announcementsService.uploadAttachments(id, files, user.sub);
+  }
+
+  @Get(':id/attachments/:fileId/download')
+  @ApiOperation({ summary: 'Descargar adjunto del comunicado (URL firmada)' })
+  async downloadAttachment(
+    @Param('id') id: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const url = await this.announcementsService.downloadAttachment(id, fileId);
+    return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
+  }
+}
