@@ -1,0 +1,236 @@
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { FilesService } from '../files/files.service';
+import { R2Service } from '../files/r2.service';
+
+@Injectable()
+export class StudentPortalService {
+  constructor(
+    private prisma: PrismaService,
+    private filesService: FilesService,
+    private r2: R2Service,
+  ) {}
+
+  private async getStudentByUserId(userId: string) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student profile not found');
+    return student;
+  }
+
+  // ── COURSES ───────────────────────────────────────────────────────────────
+
+  async getCourses(userId: string, query: { search?: string; period?: string }) {
+    const student = await this.getStudentByUserId(userId);
+    const activeEnrollment = await this.prisma.enrollment.findFirst({
+      where: { studentId: student.id, status: 'ACTIVE' },
+      include: { section: true },
+    });
+    if (!activeEnrollment) return [];
+
+    const assignments = await this.prisma.teacherAssignment.findMany({
+      where: { sectionId: activeEnrollment.sectionId, isActive: true },
+      include: {
+        course: { include: { units: true } },
+        teacher: { include: { user: { select: { firstName: true, lastName: true } } } },
+      },
+    });
+    return assignments;
+  }
+
+  async getCourse(userId: string, assignmentId: string) {
+    const student = await this.getStudentByUserId(userId);
+    const enrollment = await this.prisma.enrollment.findFirst({
+      where: { studentId: student.id, status: 'ACTIVE' },
+    });
+    if (!enrollment) throw new ForbiddenException('Not enrolled');
+
+    const assignment = await this.prisma.teacherAssignment.findFirst({
+      where: { id: assignmentId, sectionId: enrollment.sectionId },
+      include: { course: true, teacher: { include: { user: true } } },
+    });
+    if (!assignment) throw new NotFoundException('Course not found');
+    return assignment;
+  }
+
+  async getCourseUnits(userId: string, assignmentId: string) {
+    const student = await this.getStudentByUserId(userId);
+    const assignment = await this.prisma.teacherAssignment.findUnique({
+      where: { id: assignmentId },
+      include: { course: { include: { units: { orderBy: { order: 'asc' } } } } },
+    });
+    if (!assignment) throw new NotFoundException('Course not found');
+    return assignment.course.units;
+  }
+
+  async getCourseTasks(userId: string, assignmentId: string) {
+    const student = await this.getStudentByUserId(userId);
+    const tasks = await this.prisma.task.findMany({
+      where: { teacherAssignmentId: assignmentId, status: 'PUBLISHED' },
+      include: {
+        attachments: true,
+        submissions: { where: { studentId: student.id } },
+      },
+      orderBy: { dueDate: 'asc' },
+    });
+    return tasks.map((t) => ({ ...t, mySubmission: t.submissions[0] ?? null }));
+  }
+
+  async getCourseGrades(userId: string, assignmentId: string) {
+    const student = await this.getStudentByUserId(userId);
+    return this.prisma.grade.findMany({
+      where: { teacherAssignmentId: assignmentId, studentId: student.id },
+      include: { period: true },
+      orderBy: { period: { order: 'asc' } },
+    });
+  }
+
+  async downloadCourseMaterial(userId: string, assignmentId: string, unitId: string): Promise<string> {
+    const student = await this.getStudentByUserId(userId);
+    const material = await this.prisma.material.findFirst({
+      where: { teacherAssignmentId: assignmentId, unitId },
+      include: { files: true },
+    });
+    if (!material || !material.files.length) throw new NotFoundException('Material not found');
+    return this.r2.getPresignedUrl(material.files[0].bucketKey);
+  }
+
+  // ── TASKS ─────────────────────────────────────────────────────────────────
+
+  async getTasks(userId: string, query: { status?: string; search?: string; courseId?: string }) {
+    const student = await this.getStudentByUserId(userId);
+    const enrollment = await this.prisma.enrollment.findFirst({ where: { studentId: student.id, status: 'ACTIVE' } });
+    if (!enrollment) return [];
+
+    const assignmentIds = await this.prisma.teacherAssignment
+      .findMany({ where: { sectionId: enrollment.sectionId, isActive: true }, select: { id: true } })
+      .then((a) => a.map((x) => x.id));
+
+    const where: any = {
+      teacherAssignmentId: { in: assignmentIds },
+      status: 'PUBLISHED',
+    };
+    if (query.courseId) where.teacherAssignmentId = query.courseId;
+    if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
+
+    const tasks = await this.prisma.task.findMany({
+      where,
+      include: {
+        attachments: true,
+        submissions: { where: { studentId: student.id } },
+        teacherAssignment: { include: { course: true } },
+      },
+      orderBy: { dueDate: 'asc' },
+    });
+
+    let result = tasks.map((t) => ({ ...t, mySubmission: t.submissions[0] ?? null }));
+
+    if (query.status) {
+      result = result.filter((t) => {
+        const sub = t.mySubmission;
+        if (query.status === 'PENDING') return !sub;
+        if (query.status === 'SUBMITTED') return sub && sub.status === 'SUBMITTED';
+        if (query.status === 'GRADED') return sub && sub.status === 'GRADED';
+        return true;
+      });
+    }
+    return result;
+  }
+
+  async getTask(userId: string, taskId: string) {
+    const student = await this.getStudentByUserId(userId);
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      include: { attachments: true, unit: true, submissions: { where: { studentId: student.id }, include: { attachments: true } } },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    return { ...task, mySubmission: task.submissions[0] ?? null };
+  }
+
+  async submitTask(userId: string, taskId: string, content: string, files?: Express.Multer.File[]) {
+    const student = await this.getStudentByUserId(userId);
+
+    const submission = await this.prisma.submission.upsert({
+      where: { taskId_studentId: { taskId, studentId: student.id } },
+      create: { taskId, studentId: student.id, content, status: 'SUBMITTED', submittedAt: new Date() },
+      update: { content, status: 'SUBMITTED', submittedAt: new Date() },
+    });
+
+    if (files?.length) {
+      await this.filesService.uploadMany(files, `submissions/${submission.id}`, userId, 'submission', submission.id);
+    }
+    return submission;
+  }
+
+  async downloadTaskMaterial(userId: string, taskId: string, fileId: string): Promise<string> {
+    const file = await this.prisma.fileObject.findFirst({ where: { id: fileId, taskId } });
+    if (!file) throw new NotFoundException('File not found');
+    return this.r2.getPresignedUrl(file.bucketKey);
+  }
+
+  // ── GRADES & ATTENDANCE ───────────────────────────────────────────────────
+
+  async getGrades(userId: string, query: { period?: string; courseId?: string }) {
+    const student = await this.getStudentByUserId(userId);
+    const where: any = { studentId: student.id };
+    if (query.period) where.periodId = query.period;
+    if (query.courseId) where.teacherAssignmentId = query.courseId;
+
+    return this.prisma.grade.findMany({
+      where,
+      include: { period: true, teacherAssignment: { include: { course: true } } },
+      orderBy: [{ period: { order: 'asc' } }],
+    });
+  }
+
+  async exportGrades(userId: string, period?: string) {
+    // TODO: Generate PDF/Excel with grades for the given period
+    return { message: 'Export grades not yet implemented', period };
+  }
+
+  async getAttendance(userId: string, query: { month?: string; courseId?: string }) {
+    const student = await this.getStudentByUserId(userId);
+    const where: any = { studentId: student.id };
+    if (query.courseId) where.teacherAssignmentId = query.courseId;
+    if (query.month) {
+      const [year, month] = query.month.split('-').map(Number);
+      const start = new Date(year, month - 1, 1);
+      const end = new Date(year, month, 0);
+      where.date = { gte: start, lte: end };
+    }
+    return this.prisma.attendance.findMany({
+      where,
+      include: { teacherAssignment: { include: { course: true } } },
+      orderBy: { date: 'desc' },
+    });
+  }
+
+  // ── PROFILE ───────────────────────────────────────────────────────────────
+
+  async getProfile(userId: string) {
+    const student = await this.prisma.student.findUnique({
+      where: { userId },
+      include: {
+        user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, avatarUrl: true, status: true } },
+        enrollments: { where: { status: 'ACTIVE' }, include: { section: true, academicYear: true }, take: 1 },
+      },
+    });
+    if (!student) throw new NotFoundException('Student not found');
+    return student;
+  }
+
+  async uploadProfilePhoto(userId: string, file: Express.Multer.File) {
+    const result = await this.r2.upload(file, `profiles/${userId}`);
+    await this.prisma.user.update({ where: { id: userId }, data: { avatarUrl: result.url } });
+    return { avatarUrl: result.url };
+  }
+
+  async getSettings(userId: string) {
+    // TODO: Store user-specific settings (notifications, language, theme) in a dedicated table
+    return { notifications: true, language: 'es', theme: 'light' };
+  }
+
+  async updateSettings(userId: string, settings: any) {
+    // TODO: Persist settings
+    return { ...settings, updatedAt: new Date() };
+  }
+}
