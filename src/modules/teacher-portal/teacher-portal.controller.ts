@@ -1,0 +1,245 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  UploadedFile,
+  UploadedFiles,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
+import { TeacherPortalService } from './teacher-portal.service';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { Role } from '../../common/constants/roles.constant';
+import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
+
+const MULTER_OPTS = { limits: { fileSize: 50 * 1024 * 1024 } };
+
+@ApiTags('Teacher Portal')
+@ApiBearerAuth('access-token')
+@Roles(Role.TEACHER)
+@Controller('teacher')
+export class TeacherPortalController {
+  constructor(private readonly service: TeacherPortalService) {}
+
+  // ── COURSES ────────────────────────────────────────────────────────────────
+
+  @Get('courses')
+  @ApiOperation({ summary: 'Mis cursos activos' })
+  getCourses(@CurrentUser() user: JwtPayload, @Query() query: any) {
+    return this.service.getCourses(user.sub, query);
+  }
+
+  @Get('courses/:courseId')
+  @ApiOperation({ summary: 'Detalle de mi curso' })
+  getCourse(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getCourse(user.sub, courseId);
+  }
+
+  @Get('courses/:courseId/students')
+  @ApiOperation({ summary: 'Estudiantes del curso' })
+  getCourseStudents(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Query('search') search?: string,
+  ) {
+    return this.service.getCourseStudents(user.sub, courseId, search);
+  }
+
+  @Get('courses/:courseId/students/:studentId')
+  @ApiOperation({ summary: 'Detalle de estudiante en el curso' })
+  getCourseStudent(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('studentId') studentId: string,
+  ) {
+    return this.service.getCourseStudent(user.sub, courseId, studentId);
+  }
+
+  // ── TASKS ──────────────────────────────────────────────────────────────────
+
+  @Get('courses/:courseId/tasks')
+  @ApiOperation({ summary: 'Listar tareas del curso' })
+  getTasks(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Query() query: any) {
+    return this.service.getTasks(user.sub, courseId, query);
+  }
+
+  @Get('courses/:courseId/tasks/:taskId')
+  @ApiOperation({ summary: 'Detalle de tarea' })
+  getTask(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Param('taskId') taskId: string) {
+    return this.service.getTask(user.sub, courseId, taskId);
+  }
+
+  @Post('courses/:courseId/tasks')
+  @UseInterceptors(FilesInterceptor('files', 5, MULTER_OPTS))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Crear tarea (con adjuntos opcionales)' })
+  createTask(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Body() body: any,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.service.createTask(user.sub, courseId, body, files);
+  }
+
+  @Put('courses/:courseId/tasks/:taskId')
+  @ApiOperation({ summary: 'Actualizar tarea' })
+  updateTask(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateTask(user.sub, courseId, taskId, body);
+  }
+
+  @Delete('courses/:courseId/tasks/:taskId')
+  @ApiOperation({ summary: 'Eliminar tarea' })
+  deleteTask(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+  ) {
+    return this.service.deleteTask(user.sub, courseId, taskId);
+  }
+
+  // ── SUBMISSIONS ────────────────────────────────────────────────────────────
+
+  @Get('courses/:courseId/tasks/:taskId/submissions')
+  @ApiOperation({ summary: 'Listar entregas de una tarea' })
+  getSubmissions(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Query() query: any,
+  ) {
+    return this.service.getSubmissions(user.sub, courseId, taskId, query);
+  }
+
+  @Put('courses/:courseId/tasks/:taskId/submissions/:submissionId/grade')
+  @ApiOperation({ summary: 'Calificar entrega' })
+  gradeSubmission(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Param('submissionId') submissionId: string,
+    @Body() body: { score: number; feedback?: string },
+  ) {
+    return this.service.gradeSubmission(user.sub, courseId, taskId, submissionId, body);
+  }
+
+  // ── ATTENDANCE ─────────────────────────────────────────────────────────────
+
+  @Get('courses/:courseId/attendance')
+  @ApiOperation({ summary: 'Asistencia del curso por fecha' })
+  getAttendance(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Query('date') date?: string) {
+    return this.service.getAttendance(user.sub, courseId, date);
+  }
+
+  @Post('courses/:courseId/attendance')
+  @ApiOperation({ summary: 'Registrar/actualizar asistencia' })
+  saveAttendance(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+    return this.service.saveAttendance(user.sub, courseId, body.records);
+  }
+
+  @Get('courses/:courseId/attendance/history')
+  @ApiOperation({ summary: 'Historial resumido de asistencia' })
+  getAttendanceHistory(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getAttendanceHistory(user.sub, courseId);
+  }
+
+  // ── GRADES ─────────────────────────────────────────────────────────────────
+
+  @Get('courses/:courseId/grades')
+  @ApiOperation({ summary: 'Notas del curso' })
+  getGrades(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getGrades(user.sub, courseId);
+  }
+
+  @Post('courses/:courseId/grades')
+  @ApiOperation({ summary: 'Registrar/actualizar nota' })
+  saveGrade(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+    return this.service.saveGrade(user.sub, courseId, body);
+  }
+
+  @Put('courses/:courseId/grades/:gradeId')
+  @ApiOperation({ summary: 'Actualizar nota existente' })
+  updateGrade(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('gradeId') gradeId: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateGrade(user.sub, courseId, gradeId, body);
+  }
+
+  // ── MATERIALS ──────────────────────────────────────────────────────────────
+
+  @Get('courses/:courseId/materials')
+  @ApiOperation({ summary: 'Materiales del curso' })
+  getMaterials(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getMaterials(user.sub, courseId);
+  }
+
+  @Post('courses/:courseId/materials')
+  @UseInterceptors(FilesInterceptor('files', 10, MULTER_OPTS))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Subir material al curso' })
+  createMaterial(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Body() body: any,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.service.createMaterial(user.sub, courseId, body, files);
+  }
+
+  @Put('courses/:courseId/materials/:materialId')
+  @ApiOperation({ summary: 'Actualizar material' })
+  updateMaterial(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('materialId') materialId: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateMaterial(user.sub, courseId, materialId, body);
+  }
+
+  @Delete('courses/:courseId/materials/:materialId')
+  @ApiOperation({ summary: 'Eliminar material' })
+  deleteMaterial(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('materialId') materialId: string,
+  ) {
+    return this.service.deleteMaterial(user.sub, courseId, materialId);
+  }
+
+  // ── PROFILE ────────────────────────────────────────────────────────────────
+
+  @Get('profile')
+  @ApiOperation({ summary: 'Mi perfil de profesor' })
+  getProfile(@CurrentUser() user: JwtPayload) {
+    return this.service.getProfile(user.sub);
+  }
+
+  @Put('profile')
+  @ApiOperation({ summary: 'Actualizar perfil' })
+  updateProfile(@CurrentUser() user: JwtPayload, @Body() body: any) {
+    return this.service.updateProfile(user.sub, body);
+  }
+
+  @Post('profile/photo')
+  @UseInterceptors(FileInterceptor('photo', MULTER_OPTS))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Subir foto de perfil' })
+  uploadProfilePhoto(@CurrentUser() user: JwtPayload, @UploadedFile() file: Express.Multer.File) {
+    return this.service.uploadProfilePhoto(user.sub, file);
+  }
+}
