@@ -1,98 +1,184 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Portal SML — Backend API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+REST API para portal escolar single-tenant. Construido con NestJS, PostgreSQL (Prisma), Redis y Cloudflare R2.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Stack
 
-## Description
+| Tecnología | Uso |
+|---|---|
+| NestJS 11 + TypeScript | Framework principal |
+| PostgreSQL + Prisma ORM | Base de datos |
+| Redis (ioredis) | Refresh tokens, caché dashboards |
+| Cloudflare R2 (S3-compatible) | Almacenamiento de archivos |
+| JWT (access + refresh) | Autenticación |
+| Argon2 | Hashing de contraseñas |
+| Swagger / OpenAPI | Documentación auto-generada |
+| class-validator | Validación de DTOs |
+| Helmet + Throttler | Seguridad HTTP |
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Estructura del proyecto
 
-## Project setup
-
-```bash
-$ npm install
+```
+src/
+  modules/
+    auth/              # Login, logout, refresh, change-password, forgot-password
+    users/             # CRUD usuarios (ADMIN)
+    roles/             # Roles y permisos
+    files/             # Upload/download R2
+    students/          # Gestión estudiantes
+    parents/           # Gestión padres
+    teachers/          # Gestión profesores
+    courses/           # Cursos
+    sections/          # Secciones y grados
+    academic-years/    # Años académicos y períodos
+    enrollments/       # Matrículas
+    teacher-assignments/ # Asignaciones docentes
+    announcements/     # Comunicados
+    messaging/         # Mensajería teacher-parent
+    teacher-portal/    # Portal del profesor
+    student-portal/    # Portal del estudiante
+    parent-portal/     # Portal del padre
+    dashboards/        # Dashboards por rol
+    reports/           # Reportes (skeleton)
+  common/
+    guards/            # JwtAuthGuard, RolesGuard
+    decorators/        # @Roles, @CurrentUser, @Public
+    filters/           # GlobalExceptionFilter
+    interceptors/      # ResponseInterceptor
+    dtos/              # PaginationDto
+    utils/             # password.util
+    constants/         # roles.constant
+  prisma/              # PrismaService, PrismaModule
 ```
 
-## Compile and run the project
+## Variables de entorno
 
-```bash
-# development
-$ npm run start
+Copia `.env.example` a `.env` y configura:
 
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+```env
+PORT=3000
+APP_URL=http://localhost:3000
+DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/portal_sml"
+JWT_ACCESS_SECRET=...
+JWT_REFRESH_SECRET=...
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+REDIS_URL=redis://localhost:6379
+R2_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+R2_ACCESS_KEY_ID=...
+R2_SECRET_ACCESS_KEY=...
+R2_BUCKET=portal-sml
+R2_PUBLIC_URL=https://pub-<hash>.r2.dev
 ```
 
-## Run tests
+## Comandos
 
 ```bash
-# unit tests
-$ npm run test
+# Desarrollo
+npm run start:dev
 
-# e2e tests
-$ npm run test:e2e
+# Generar Prisma Client
+npm run prisma:generate
 
-# test coverage
-$ npm run test:cov
+# Migraciones (development)
+npm run prisma:migrate
+
+# Migraciones (production)
+npm run prisma:migrate:prod
+
+# Seed (datos iniciales + usuarios de prueba)
+npm run prisma:seed
+
+# Build
+npm run build
+
+# Producción
+npm run start:prod
+
+# Tests
+npm run test
+npm run test:cov
 ```
 
-## Deployment
+## Usuarios de prueba (seed)
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+| Rol | Email | Contraseña |
+|---|---|---|
+| ADMIN | admin@colegio.edu.pe | Admin123! |
+| TEACHER | profesor@colegio.edu.pe | Teacher123! |
+| STUDENT | estudiante@colegio.edu.pe | Student123! |
+| PARENT | padre@colegio.edu.pe | Parent123! |
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+## Documentación Swagger
 
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+Una vez iniciado el servidor: `http://localhost:3000/api/docs`
+
+## Autenticación
+
+1. `POST /api/v1/auth/login` → retorna `accessToken` + `refreshToken`
+2. Incluir en header: `Authorization: Bearer <accessToken>`
+3. Al vencer el access token: `POST /api/v1/auth/refresh-token` con el `refreshToken`
+
+## Respuesta estándar
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "meta": { "page": 1, "pageSize": 20, "total": 100, "totalPages": 5 }
+}
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Errores:
+```json
+{
+  "success": false,
+  "error": {
+    "code": "UNAUTHORIZED",
+    "message": "Invalid credentials"
+  }
+}
+```
 
-## Resources
+## RBAC
 
-Check out a few resources that may come in handy when working with NestJS:
+| Ruta | Roles permitidos |
+|---|---|
+| `/api/v1/users/*` | ADMIN |
+| `/api/v1/students/*` | ADMIN |
+| `/api/v1/teachers/*` | ADMIN |
+| `/api/v1/parents/*` | ADMIN |
+| `/api/v1/courses/*` | ADMIN |
+| `/api/v1/sections/*` | ADMIN |
+| `/api/v1/academic-years/*` | ADMIN |
+| `/api/v1/enrollments/*` | ADMIN |
+| `/api/v1/teacher-assignments/*` | ADMIN |
+| `/api/v1/roles/*` | ADMIN |
+| `/api/v1/reports/*` | ADMIN |
+| `/api/v1/announcements` GET | TODOS |
+| `/api/v1/announcements` POST/PUT/DELETE | ADMIN |
+| `/api/v1/teacher/*` | TEACHER |
+| `/api/v1/student/*` | STUDENT |
+| `/api/v1/parent/*` | PARENT |
+| `/api/v1/messaging/*` | TEACHER, PARENT |
+| `/api/v1/dashboard/admin` | ADMIN |
+| `/api/v1/dashboard/teacher` | TEACHER |
+| `/api/v1/dashboard/student` | STUDENT |
+| `/api/v1/dashboard/parent` | PARENT |
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+## Almacenamiento R2
 
-## Support
+Los archivos se suben a Cloudflare R2 (S3-compatible). En Postgres se guarda metadata: `FileObject` con `bucketKey`, `filename`, `mimeType`, `size`, `url`.
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+Las descargas retornan URLs firmadas (presigned) con TTL de 1 hora o hacen redirect 307.
 
-## Stay in touch
+## TODOs pendientes
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- [ ] Email notifications (forgot-password, welcome, etc.)
+- [ ] Export PDF/Excel en reportes y boletines (`/reports/:type`, `/student/grades/export`)
+- [ ] Import masivo de estudiantes (CSV) `/students/import`
+- [ ] Configuración de notificaciones por usuario (`/student/settings`)
+- [ ] WebSockets para mensajería en tiempo real
+- [ ] Tests unitarios e integración por módulo
+- [ ] CI/CD pipeline
+- [ ] Logs estructurados con Pino (`nestjs-pino`)
