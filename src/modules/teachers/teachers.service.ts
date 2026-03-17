@@ -53,7 +53,7 @@ export class TeachersService {
     if (existingCode) throw new ConflictException('Teacher code already exists');
 
     const passwordHash = await hashPassword(dto.password);
-    const user = await this.prisma.user.create({
+    await this.prisma.user.create({
       data: {
         email: dto.email,
         passwordHash,
@@ -65,11 +65,26 @@ export class TeachersService {
           create: { teacherCode, specialty: dto.specialty, bio: dto.bio },
         },
       },
-      include: { teacher: true, role: true },
     });
 
-    const { passwordHash: _, ...safe } = user;
-    return safe;
+    // Return Teacher as root with user nested — consistent with findOne/findAll
+    return this.prisma.teacher.findUnique({
+      where: { teacherCode },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            status: true,
+            avatarUrl: true,
+          },
+        },
+        assignments: { include: { course: true, section: true } },
+      },
+    });
   }
 
   async findOne(id: string) {

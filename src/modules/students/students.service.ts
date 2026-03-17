@@ -87,7 +87,7 @@ export class StudentsService {
     const existingCode = await this.prisma.student.findUnique({ where: { studentCode } });
     if (existingCode) throw new ConflictException('Student code already exists');
 
-    const user = await this.prisma.user.create({
+    await this.prisma.user.create({
       data: {
         email: dto.email,
         passwordHash,
@@ -106,11 +106,29 @@ export class StudentsService {
           },
         },
       },
-      include: { student: true, role: true },
     });
 
-    const { passwordHash: _, ...safe } = user;
-    return safe;
+    // Return in the same shape as findOne/findAll: Student as root, user nested
+    const student = await this.prisma.student.findUnique({
+      where: { studentCode },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            status: true,
+            avatarUrl: true,
+          },
+        },
+        enrollments: { include: { section: true, academicYear: true } },
+        parentLinks: true,
+      },
+    });
+
+    return student;
   }
 
   async findOne(id: string) {

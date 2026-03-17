@@ -48,7 +48,7 @@ export class ParentsService {
     if (!parentRole) throw new BadRequestException('PARENT role not configured');
 
     const passwordHash = await hashPassword(dto.password);
-    const user = await this.prisma.user.create({
+    await this.prisma.user.create({
       data: {
         email: dto.email,
         passwordHash,
@@ -63,11 +63,27 @@ export class ParentsService {
           },
         },
       },
-      include: { parent: true, role: true },
     });
 
-    const { passwordHash: _, ...safe } = user;
-    return safe;
+    // Return Parent as root with user nested — consistent with findOne/findAll
+    const parent = await this.prisma.parent.findFirst({
+      where: { user: { email: dto.email } },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            status: true,
+          },
+        },
+        children: true,
+      },
+    });
+
+    return parent;
   }
 
   async findOne(id: string) {
