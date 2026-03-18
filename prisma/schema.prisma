@@ -147,6 +147,9 @@ model Student {
   userId       String        @unique
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   studentCode  String        @unique
+  dni          String?       @unique
+  grade        String?
+  level        String?
   birthDate    DateTime?
   gender       String?
   address      String?

@@ -24,11 +24,13 @@ export class StudentsService {
   ) {}
 
   async findAll(query: QueryStudentsDto) {
-    const { page = 1, pageSize = 20, grade, section, status, search } = query;
+    const { page = 1, pageSize = 20, grade, level, section, status, search } = query;
     const { skip, take } = paginationToSkipTake(Number(page), Number(pageSize));
 
     const where: any = {};
     if (status) where.status = status;
+    if (grade) where.grade = { contains: grade, mode: 'insensitive' };
+    if (level) where.level = { contains: level, mode: 'insensitive' };
     if (search) {
       where.user = {
         OR: [
@@ -38,13 +40,10 @@ export class StudentsService {
         ],
       };
     }
-    if (grade || section) {
+    // section filter still supported via enrollments for backward compatibility
+    if (section) {
       where.enrollments = {
-        some: {
-          ...(grade && { section: { grade } }),
-          ...(section && { section: { name: section } }),
-          status: 'ACTIVE',
-        },
+        some: { section: { name: section }, status: 'ACTIVE' },
       };
     }
 
@@ -98,6 +97,9 @@ export class StudentsService {
         student: {
           create: {
             studentCode,
+            dni: dto.dni,
+            grade: dto.grade,
+            level: dto.level,
             birthDate: dto.birthDate ? new Date(dto.birthDate) : undefined,
             gender: dto.gender,
             address: dto.address,
@@ -149,6 +151,9 @@ export class StudentsService {
     if (!student) throw new NotFoundException('Student not found');
 
     const updateData: any = {};
+    if (dto.dni !== undefined) updateData.dni = dto.dni;
+    if (dto.grade !== undefined) updateData.grade = dto.grade;
+    if (dto.level !== undefined) updateData.level = dto.level;
     if (dto.birthDate) updateData.birthDate = new Date(dto.birthDate);
     if (dto.gender) updateData.gender = dto.gender;
     if (dto.address !== undefined) updateData.address = dto.address;

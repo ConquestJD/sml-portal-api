@@ -32,6 +32,11 @@ export class CreateStudentDto {
   @IsString()
   studentCode?: string;
 
+  @ApiPropertyOptional({ example: '74123456' })
+  @IsOptional()
+  @IsString()
+  dni?: string;
+
   @ApiPropertyOptional({ example: '2010-05-15' })
   @IsOptional()
   @IsDateString()
@@ -52,6 +57,16 @@ export class CreateStudentDto {
   @IsString()
   bloodType?: string;
 
+  @ApiPropertyOptional({ example: '1ro Primaria' })
+  @IsOptional()
+  @IsString()
+  grade?: string;
+
+  @ApiPropertyOptional({ example: 'Primaria' })
+  @IsOptional()
+  @IsString()
+  level?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -59,10 +74,15 @@ export class CreateStudentDto {
 }
 
 export class QueryStudentsDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: '1ro Primaria' })
   @IsOptional()
   @IsString()
   grade?: string;
+
+  @ApiPropertyOptional({ example: 'Primaria' })
+  @IsOptional()
+  @IsString()
+  level?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
