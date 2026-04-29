@@ -97,7 +97,19 @@ export class StudentPortalController {
     @Body() body: any,
     @UploadedFiles() files: Express.Multer.File[],
   ) {
-    return this.service.submitTask(user.sub, id, body.content, files);
+    return this.service.submitTask(user.sub, id, body?.content, files);
+  }
+
+  @Get('tasks/:id/submission-attachments/:fileId/download')
+  @ApiOperation({ summary: 'Descargar archivo de mi entrega' })
+  async downloadSubmissionAttachment(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const url = await this.service.downloadSubmissionAttachment(user.sub, id, fileId);
+    return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
   }
 
   @Get('tasks/:id/materials/:fileId/download')
