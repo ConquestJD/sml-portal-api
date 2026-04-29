@@ -159,7 +159,7 @@ export class DashboardsService {
 
   async getParentDashboard(userId: string, childId?: string) {
     // v2: anuncios del hijo según su sección (assignmentIds), no solo visibleAssignmentIdsForParent
-    const cacheKey = `dashboard:parent:v3:${userId}:${childId?.trim() || 'default'}`;
+    const cacheKey = `dashboard:parent:v4:${userId}:${childId?.trim() || 'default'}`;
     const cached = await this.redis.getJson(cacheKey);
     if (cached) return cached;
 
@@ -208,16 +208,15 @@ export class DashboardsService {
     const enrollment = await this.prisma.enrollment.findFirst({
       where: { studentId: targetChildId, status: 'ACTIVE' },
       include: { section: true, academicYear: true },
+      orderBy: { enrolledAt: 'desc' },
     });
 
+    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
     const assignmentIds =
-      enrollment != null
-        ? (
-            await this.prisma.teacherAssignment.findMany({
-              where: { sectionId: enrollment.sectionId, isActive: true },
-              select: { id: true },
-            })
-          ).map((x) => x.id)
+      visibleWhere != null
+        ? (await this.prisma.teacherAssignment.findMany({ where: visibleWhere, select: { id: true } })).map(
+            (x) => x.id,
+          )
         : [];
 
     const startOfToday = new Date();
