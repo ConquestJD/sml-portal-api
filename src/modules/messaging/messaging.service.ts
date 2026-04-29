@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
 
 @Injectable()
 export class MessagingService {
@@ -27,6 +28,36 @@ export class MessagingService {
 
     const where: any = { participants: participantFilter };
     if (query.courseId) where.teacherAssignmentId = query.courseId;
+
+    if (userRole === 'PARENT' && query.childId && String(query.childId).trim() !== '') {
+      const childId = String(query.childId).trim();
+      const parent = await this.prisma.parent.findUnique({ where: { userId } });
+      if (!parent) throw new NotFoundException('Parent not found');
+      const link = await this.prisma.studentParent.findUnique({
+        where: { studentId_parentId: { studentId: childId, parentId: parent.id } },
+      });
+      if (!link) return [];
+
+      const student = await this.prisma.student.findUnique({
+        where: { id: childId },
+        select: { id: true, grade: true, level: true },
+      });
+      if (!student) return [];
+
+      const enrollment = await this.prisma.enrollment.findFirst({
+        where: { studentId: childId, status: 'ACTIVE' },
+        include: { section: true },
+        orderBy: { enrolledAt: 'desc' },
+      });
+      const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
+      if (!visibleWhere) return [];
+
+      const assignmentIds = await this.prisma.teacherAssignment
+        .findMany({ where: visibleWhere, select: { id: true } })
+        .then((rows) => rows.map((r) => r.id));
+      if (assignmentIds.length === 0) return [];
+      where.teacherAssignmentId = { in: assignmentIds };
+    }
 
     const conversations = await this.prisma.conversation.findMany({
       where,
