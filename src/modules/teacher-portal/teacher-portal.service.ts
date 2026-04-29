@@ -195,7 +195,7 @@ export class TeacherPortalService {
         title: String(title ?? ''),
         description:
           description != null && String(description).trim() !== '' ? String(description) : undefined,
-        status: (status as TaskStatus) || 'DRAFT',
+        status: (status as TaskStatus) || 'PUBLISHED',
         unitId: unitId != null && String(unitId).trim() !== '' ? String(unitId) : undefined,
         deliveryType: this.parseTaskDelivery(rawDelivery),
         maxScore: Number.isFinite(maxScoreNum) ? maxScoreNum : 20,
