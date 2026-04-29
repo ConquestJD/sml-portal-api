@@ -178,6 +178,7 @@ export class TeacherPortalService {
 
     const {
       maxScore: rawMaxScore,
+      maxSubmissions: rawMaxSubmissions,
       dueDate: rawDue,
       deliveryType: rawDelivery,
       title,
@@ -199,6 +200,7 @@ export class TeacherPortalService {
         unitId: unitId != null && String(unitId).trim() !== '' ? String(unitId) : undefined,
         deliveryType: this.parseTaskDelivery(rawDelivery),
         maxScore: Number.isFinite(maxScoreNum) ? maxScoreNum : 20,
+        maxSubmissions: this.parseMaxSubmissions(rawMaxSubmissions),
         teacherAssignmentId: assignmentId,
         teacherId: teacher.id,
         dueDate: rawDue ? new Date(rawDue) : undefined,
@@ -224,7 +226,7 @@ export class TeacherPortalService {
     const existing = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
     if (!existing) throw new NotFoundException('Task not found');
 
-    const { maxScore: rawMax, dueDate: rawDue, deliveryType: rawDel, title, description, status, unitId } = data ?? {};
+    const { maxScore: rawMax, maxSubmissions: rawMaxSub, dueDate: rawDue, deliveryType: rawDel, title, description, status, unitId } = data ?? {};
     const payload: Prisma.TaskUncheckedUpdateInput = {};
     if (title !== undefined) payload.title = String(title);
     if (description !== undefined) {
@@ -241,6 +243,9 @@ export class TeacherPortalService {
     if (rawMax !== undefined && rawMax !== null && rawMax !== '') {
       const n = Number(rawMax);
       if (Number.isFinite(n)) payload.maxScore = n;
+    }
+    if (rawMaxSub !== undefined && rawMaxSub !== null && rawMaxSub !== '') {
+      payload.maxSubmissions = this.parseMaxSubmissions(rawMaxSub);
     }
 
     const task = await this.prisma.task.update({
@@ -675,6 +680,13 @@ export class TeacherPortalService {
       default:
         return 'archivo';
     }
+  }
+
+  private parseMaxSubmissions(raw: unknown): number {
+    if (raw === undefined || raw === null || raw === '') return 1;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(1, Math.min(20, Math.floor(n)));
   }
 
   /** Expone `deliveryType` en slugs del front (`archivo` | `texto` | `ambos` | `clase`). */
