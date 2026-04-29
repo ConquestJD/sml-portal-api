@@ -102,7 +102,7 @@ export class ParentPortalService {
     const student = await this.validateChildAccess(parent.id, childId);
 
     const tasks = await this.prisma.task.findMany({
-      where: { teacherAssignmentId: assignmentId, status: 'PUBLISHED' },
+      where: { teacherAssignmentId: assignmentId },
       include: { submissions: { where: { studentId: childId } } },
       orderBy: { dueDate: 'asc' },
     });
@@ -120,7 +120,7 @@ export class ParentPortalService {
       .findMany({ where: { sectionId: enrollment.sectionId, isActive: true }, select: { id: true } })
       .then((a) => a.map((x) => x.id));
 
-    const where: any = { teacherAssignmentId: { in: assignmentIds }, status: 'PUBLISHED' };
+    const where: any = { teacherAssignmentId: { in: assignmentIds } };
     if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
 
     const tasks = await this.prisma.task.findMany({
