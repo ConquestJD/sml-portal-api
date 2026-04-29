@@ -50,7 +50,6 @@ export class DashboardsService {
       this.prisma.task.count({
         where: {
           teacherAssignmentId: { in: assignmentIds },
-          status: 'PUBLISHED',
           submissions: { none: { studentId: student.id } },
           dueDate: { gte: new Date() },
         },
@@ -175,13 +174,27 @@ export class DashboardsService {
             where: { id: sid },
             include: { user: { select: { firstName: true, lastName: true } } },
           });
-          const pendingTasks = await this.prisma.task.count({
-            where: {
-              status: 'PUBLISHED',
-              submissions: { none: { studentId: sid } },
-              dueDate: { gte: new Date() },
-            },
+          const enrollment = await this.prisma.enrollment.findFirst({
+            where: { studentId: sid, status: 'ACTIVE' },
           });
+          const parentAssignmentIds = enrollment
+            ? (
+                await this.prisma.teacherAssignment.findMany({
+                  where: { sectionId: enrollment.sectionId, isActive: true },
+                  select: { id: true },
+                })
+              ).map((a) => a.id)
+            : [];
+          const pendingTasks =
+            parentAssignmentIds.length === 0
+              ? 0
+              : await this.prisma.task.count({
+                  where: {
+                    teacherAssignmentId: { in: parentAssignmentIds },
+                    submissions: { none: { studentId: sid } },
+                    dueDate: { gte: new Date() },
+                  },
+                });
           const absentCount = await this.prisma.attendance.count({ where: { studentId: sid, status: 'ABSENT' } });
           return { student, pendingTasks, absentCount };
         }),
