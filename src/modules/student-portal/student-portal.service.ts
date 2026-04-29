@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -165,7 +165,20 @@ export class StudentPortalService {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      include: { attachments: true, unit: true, submissions: { where: { studentId: student.id }, include: { attachments: true } } },
+      include: {
+        attachments: true,
+        unit: true,
+        teacherAssignment: {
+          include: {
+            course: true,
+            teacher: { include: { user: { select: { firstName: true, lastName: true } } } },
+          },
+        },
+        submissions: {
+          where: { studentId: student.id },
+          include: { attachments: true },
+        },
+      },
     });
     if (!task) throw new NotFoundException('Task not found');
 
@@ -178,7 +191,73 @@ export class StudentPortalService {
     return { ...task, mySubmission: task.submissions[0] ?? null };
   }
 
-  async submitTask(userId: string, taskId: string, content: string, files?: Express.Multer.File[]) {
+  async submitTask(userId: string, taskId: string, content: string | undefined, files?: Express.Multer.File[]) {
+    const student = await this.getStudentByUserId(userId);
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, teacherAssignmentId: true, deliveryType: true },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    await this.assertAssignmentAccess(userId, task.teacherAssignmentId);
+
+    const existing = await this.prisma.submission.findUnique({
+      where: { taskId_studentId: { taskId, studentId: student.id } },
+      select: { id: true, status: true },
+    });
+    if (existing?.status === 'GRADED') {
+      throw new BadRequestException('Esta tarea ya fue calificada y no admite nuevas entregas.');
+    }
+
+    const text = String(content ?? '').trim();
+    const uploaded = (files ?? []).filter((f) => f?.buffer && f.buffer.length > 0 && (f.originalname ?? '').length > 0);
+    const dt = task.deliveryType;
+
+    if (dt === 'TEXTO' && !text) {
+      throw new BadRequestException('Esta tarea requiere una respuesta por texto.');
+    }
+    if (dt === 'ARCHIVO' && uploaded.length === 0) {
+      throw new BadRequestException('Esta tarea requiere al menos un archivo adjunto.');
+    }
+    if (dt === 'AMBOS' && (!text || uploaded.length === 0)) {
+      throw new BadRequestException('Debes escribir tu respuesta y adjuntar al menos un archivo.');
+    }
+    if (dt === 'EN_CLASE' && !text && uploaded.length === 0) {
+      throw new BadRequestException(
+        'Esta tarea se evalúa en clase. Si quieres dejar algo en el portal, escribe un comentario o adjunta un archivo.',
+      );
+    }
+
+    const payloadContent = text.length ? text : null;
+
+    const submission = await this.prisma.submission.upsert({
+      where: { taskId_studentId: { taskId, studentId: student.id } },
+      create: {
+        taskId,
+        studentId: student.id,
+        content: payloadContent,
+        status: 'SUBMITTED',
+        submittedAt: new Date(),
+      },
+      update: {
+        content: payloadContent,
+        status: 'SUBMITTED',
+        submittedAt: new Date(),
+      },
+    });
+
+    if (uploaded.length) {
+      await this.filesService.uploadMany(
+        uploaded,
+        `submissions/${submission.id}`,
+        userId,
+        'submission',
+        submission.id,
+      );
+    }
+    return submission;
+  }
+
+  async downloadSubmissionAttachment(userId: string, taskId: string, fileId: string): Promise<string> {
     const student = await this.getStudentByUserId(userId);
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
@@ -187,16 +266,14 @@ export class StudentPortalService {
     if (!task) throw new NotFoundException('Task not found');
     await this.assertAssignmentAccess(userId, task.teacherAssignmentId);
 
-    const submission = await this.prisma.submission.upsert({
-      where: { taskId_studentId: { taskId, studentId: student.id } },
-      create: { taskId, studentId: student.id, content, status: 'SUBMITTED', submittedAt: new Date() },
-      update: { content, status: 'SUBMITTED', submittedAt: new Date() },
+    const file = await this.prisma.fileObject.findFirst({
+      where: {
+        id: fileId,
+        submission: { taskId, studentId: student.id },
+      },
     });
-
-    if (files?.length) {
-      await this.filesService.uploadMany(files, `submissions/${submission.id}`, userId, 'submission', submission.id);
-    }
-    return submission;
+    if (!file) throw new NotFoundException('File not found');
+    return this.r2.getPresignedUrl(file.bucketKey);
   }
 
   async downloadTaskMaterial(userId: string, taskId: string, fileId: string): Promise<string> {
