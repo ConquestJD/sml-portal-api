@@ -355,6 +355,8 @@ model Task {
   description         String?
   dueDate             DateTime?
   maxScore            Float             @default(20)
+  /** Cuántas veces el alumno puede enviar o actualizar su entrega en el portal (por defecto 1). */
+  maxSubmissions      Int               @default(1)
   deliveryType        TaskDeliveryType  @default(ARCHIVO)
   status              TaskStatus        @default(PUBLISHED)
   createdAt           DateTime          @default(now())
@@ -383,6 +385,8 @@ model Submission {
   score       Float?
   feedback    String?
   status      SubmissionStatus @default(PENDING)
+  /** Número de envíos completados por el alumno para esta tarea (incrementa en cada “Entregar”). */
+  submitCount Int              @default(0)
   submittedAt DateTime?
   gradedAt    DateTime?
   createdAt   DateTime         @default(now())
