@@ -356,7 +356,7 @@ model Task {
   dueDate             DateTime?
   maxScore            Float             @default(20)
   deliveryType        TaskDeliveryType  @default(ARCHIVO)
-  status              TaskStatus        @default(DRAFT)
+  status              TaskStatus        @default(PUBLISHED)
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 
