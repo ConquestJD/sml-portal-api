@@ -332,18 +332,31 @@ export class StudentPortalService {
   async getAttendance(userId: string, query: { month?: string; courseId?: string }) {
     const student = await this.getStudentByUserId(userId);
     const where: any = { studentId: student.id };
-    if (query.courseId) where.teacherAssignmentId = query.courseId;
-    if (query.month) {
-      const [year, month] = query.month.split('-').map(Number);
-      const start = new Date(year, month - 1, 1);
-      const end = new Date(year, month, 0);
-      where.date = { gte: start, lte: end };
+    if (query.courseId && String(query.courseId).trim() !== '' && String(query.courseId) !== 'todos') {
+      where.teacherAssignmentId = query.courseId;
     }
-    return this.prisma.attendance.findMany({
+    if (query.month && String(query.month).trim() !== '') {
+      const [year, month] = query.month.split('-').map(Number);
+      if (Number.isFinite(year) && Number.isFinite(month) && month >= 1 && month <= 12) {
+        const start = new Date(year, month - 1, 1);
+        const end = new Date(year, month, 0);
+        end.setHours(23, 59, 59, 999);
+        where.date = { gte: start, lte: end };
+      }
+    }
+
+    const records = await this.prisma.attendance.findMany({
       where,
       include: { teacherAssignment: { include: { course: true } } },
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { teacherAssignmentId: 'asc' }],
     });
+
+    const summary: Record<string, number> = {};
+    for (const r of records) {
+      summary[r.status] = (summary[r.status] ?? 0) + 1;
+    }
+
+    return { records, summary };
   }
 
   // ── PROFILE ───────────────────────────────────────────────────────────────
