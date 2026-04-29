@@ -167,16 +167,23 @@ export class AnnouncementsService {
     return { success: true, data: filtered, meta: buildPaginationMeta(total, Number(page), Number(pageSize)) };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, userId: string) {
     const announcement = await this.prisma.announcement.findUnique({
       where: { id },
       include: {
         author: { select: { firstName: true, lastName: true, avatarUrl: true } },
         attachments: true,
+        reads: { where: { userId }, select: { readAt: true } },
       },
     });
     if (!announcement) throw new NotFoundException('Announcement not found');
-    return announcement;
+    const { reads, ...rest } = announcement;
+    const readRow = reads?.[0];
+    return {
+      ...rest,
+      isRead: !!(readRow?.readAt),
+      readAt: readRow?.readAt ?? null,
+    };
   }
 
   async create(dto: CreateAnnouncementDto, authorId: string) {
