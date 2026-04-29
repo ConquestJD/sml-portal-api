@@ -120,7 +120,10 @@ export class ParentPortalService {
       .findMany({ where: { sectionId: enrollment.sectionId, isActive: true }, select: { id: true } })
       .then((a) => a.map((x) => x.id));
 
-    const where: any = { teacherAssignmentId: { in: assignmentIds } };
+    const where: any = {
+      teacherAssignmentId: { in: assignmentIds },
+      status: { in: ['PUBLISHED', 'CLOSED'] },
+    };
     if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
 
     const tasks = await this.prisma.task.findMany({
