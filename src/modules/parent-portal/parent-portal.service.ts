@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
+import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
 
 @Injectable()
 export class ParentPortalService {
@@ -24,6 +26,25 @@ export class ParentPortalService {
     });
     if (!link) throw new ForbiddenException('No access to this child');
     return link.student;
+  }
+
+  /**
+   * Misma visibilidad de cursos/tareas que el portal del alumno (matrícula + grado/nivel/año).
+   */
+  private async getChildVisibleAssignmentsWhere(childId: string): Promise<Prisma.TeacherAssignmentWhereInput | null> {
+    const student = await this.prisma.student.findUnique({
+      where: { id: childId },
+      select: { id: true, grade: true, level: true },
+    });
+    if (!student) return null;
+
+    const enrollment = await this.prisma.enrollment.findFirst({
+      where: { studentId: childId, status: 'ACTIVE' },
+      include: { section: true },
+      orderBy: { enrolledAt: 'desc' },
+    });
+
+    return buildStudentVisibleAssignmentsWhere(enrollment, student);
   }
 
   // ── CHILDREN ──────────────────────────────────────────────────────────────
@@ -59,13 +80,11 @@ export class ParentPortalService {
     const parent = await this.getParentByUserId(userId);
     await this.validateChildAccess(parent.id, childId);
 
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { studentId: childId, status: 'ACTIVE' },
-    });
-    if (!enrollment) return [];
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) return [];
 
     return this.prisma.teacherAssignment.findMany({
-      where: { sectionId: enrollment.sectionId, isActive: true },
+      where: visibleWhere,
       include: {
         course: true,
         teacher: { include: { user: { select: { firstName: true, lastName: true } } } },
@@ -77,11 +96,11 @@ export class ParentPortalService {
     const parent = await this.getParentByUserId(userId);
     await this.validateChildAccess(parent.id, childId);
 
-    const enrollment = await this.prisma.enrollment.findFirst({ where: { studentId: childId, status: 'ACTIVE' } });
-    if (!enrollment) throw new ForbiddenException('Not enrolled');
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) throw new ForbiddenException('Not enrolled');
 
     return this.prisma.teacherAssignment.findFirst({
-      where: { id: assignmentId, sectionId: enrollment.sectionId },
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
       include: { course: true, teacher: { include: { user: true } } },
     });
   }
@@ -89,6 +108,15 @@ export class ParentPortalService {
   async getChildCourseUnits(userId: string, childId: string, assignmentId: string) {
     const parent = await this.getParentByUserId(userId);
     await this.validateChildAccess(parent.id, childId);
+
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) return [];
+
+    const ok = await this.prisma.teacherAssignment.findFirst({
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
+      select: { id: true },
+    });
+    if (!ok) return [];
 
     const assignment = await this.prisma.teacherAssignment.findUnique({
       where: { id: assignmentId },
@@ -99,7 +127,16 @@ export class ParentPortalService {
 
   async getChildCourseTasks(userId: string, childId: string, assignmentId: string) {
     const parent = await this.getParentByUserId(userId);
-    const student = await this.validateChildAccess(parent.id, childId);
+    await this.validateChildAccess(parent.id, childId);
+
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) return [];
+
+    const ok = await this.prisma.teacherAssignment.findFirst({
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
+      select: { id: true },
+    });
+    if (!ok) return [];
 
     const tasks = await this.prisma.task.findMany({
       where: { teacherAssignmentId: assignmentId },
@@ -113,11 +150,11 @@ export class ParentPortalService {
     const parent = await this.getParentByUserId(userId);
     await this.validateChildAccess(parent.id, childId);
 
-    const enrollment = await this.prisma.enrollment.findFirst({ where: { studentId: childId, status: 'ACTIVE' } });
-    if (!enrollment) return [];
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) return [];
 
     const assignmentIds = await this.prisma.teacherAssignment
-      .findMany({ where: { sectionId: enrollment.sectionId, isActive: true }, select: { id: true } })
+      .findMany({ where: visibleWhere, select: { id: true } })
       .then((a) => a.map((x) => x.id));
 
     const where: any = {
