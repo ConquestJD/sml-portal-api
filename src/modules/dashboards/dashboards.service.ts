@@ -159,7 +159,7 @@ export class DashboardsService {
 
   async getParentDashboard(userId: string, childId?: string) {
     // v2: anuncios del hijo según su sección (assignmentIds), no solo visibleAssignmentIdsForParent
-    const cacheKey = `dashboard:parent:v2:${userId}:${childId?.trim() || 'default'}`;
+    const cacheKey = `dashboard:parent:v3:${userId}:${childId?.trim() || 'default'}`;
     const cached = await this.redis.getJson(cacheKey);
     if (cached) return cached;
 
@@ -179,7 +179,7 @@ export class DashboardsService {
     const emptyResponse = {
       pendingPayments: 0,
       child: null as null | Record<string, unknown>,
-      summary: { pendingTasks: 0, unreadComunicados: 0, upcomingDueTasks: 0 },
+      summary: { pendingTasks: 0, unreadComunicados: 0 },
       attendance: {
         today: { status: null as string | null, label: '—', sessionCount: 0 },
         week: { present: 0, total: 0, percentage: 0 },
@@ -222,8 +222,6 @@ export class DashboardsService {
 
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const twoWeeksAhead = new Date(startOfToday);
-    twoWeeksAhead.setDate(twoWeeksAhead.getDate() + 14);
 
     const y = startOfToday.getFullYear();
     const m = startOfToday.getMonth();
@@ -251,7 +249,6 @@ export class DashboardsService {
     const [
       pendingPayments,
       pendingTasks,
-      upcomingDueTasks,
       todayRows,
       weekRows,
       unreadComunicados,
@@ -264,17 +261,8 @@ export class DashboardsService {
         : this.prisma.task.count({
             where: {
               teacherAssignmentId: { in: assignmentIds },
+              status: { in: ['PUBLISHED', 'CLOSED'] },
               submissions: { none: { studentId: targetChildId } },
-              dueDate: { gte: startOfToday },
-            },
-          }),
-      assignmentIds.length === 0
-        ? Promise.resolve(0)
-        : this.prisma.task.count({
-            where: {
-              teacherAssignmentId: { in: assignmentIds },
-              submissions: { none: { studentId: targetChildId } },
-              dueDate: { gte: startOfToday, lte: twoWeeksAhead },
             },
           }),
       this.prisma.attendance.findMany({
@@ -377,7 +365,6 @@ export class DashboardsService {
       summary: {
         pendingTasks,
         unreadComunicados,
-        upcomingDueTasks,
       },
       attendance: {
         today: {
