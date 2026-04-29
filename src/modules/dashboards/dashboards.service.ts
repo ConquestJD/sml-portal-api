@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../auth/redis.service';
+import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
 
 @Injectable()
 export class DashboardsService {
@@ -20,17 +21,30 @@ export class DashboardsService {
       where: { userId },
       include: {
         user: { select: { firstName: true, lastName: true } },
-        enrollments: { where: { status: 'ACTIVE' }, include: { section: true, academicYear: true }, take: 1 },
+        enrollments: {
+          where: { status: 'ACTIVE' },
+          include: { section: true, academicYear: true },
+          orderBy: { enrolledAt: 'desc' },
+          take: 1,
+        },
       },
     }) as any;
     if (!student) throw new NotFoundException('Student not found');
 
-    const enrollment = student.enrollments[0];
-    const assignmentIds = enrollment
+    const enrollment = student.enrollments[0] ?? null;
+    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
+    const assignmentIds = visibleWhere
       ? await this.prisma.teacherAssignment
-          .findMany({ where: { sectionId: enrollment.sectionId, isActive: true }, select: { id: true } })
+          .findMany({
+            where: visibleWhere,
+            select: { id: true },
+          })
           .then((a) => a.map((x) => x.id))
       : [];
+
+    const gradeStr = (enrollment?.section?.grade ?? student.grade ?? '').trim();
+    const levelStr = (enrollment?.section?.level ?? student.level ?? '').trim();
+    const gradeLabel = [gradeStr, levelStr].filter(Boolean).join(' · ') || null;
 
     const [pendingTasks, recentGrades, attendanceSummary, recentAnnouncements] = await Promise.all([
       this.prisma.task.count({
@@ -65,7 +79,9 @@ export class DashboardsService {
         name: `${(student as any).user?.firstName ?? ''} ${(student as any).user?.lastName ?? ''}`.trim(),
         studentCode: student.studentCode,
         section: enrollment?.section?.name,
-        grade: enrollment?.section?.grade,
+        grade: gradeStr || null,
+        level: levelStr || null,
+        gradeLabel,
         academicYear: enrollment?.academicYear?.name,
       },
       summary: {

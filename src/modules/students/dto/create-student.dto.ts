@@ -1,32 +1,39 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsDateString, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import { StudentStatus } from '@prisma/client';
+import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
 
 export class CreateStudentDto {
-  // User fields
-  @ApiProperty({ example: 'ana.garcia@colegio.edu.pe' })
+  @ApiProperty({ example: 'ana.garcia', description: 'Username único (3-30, [a-z0-9._-])' })
+  @Transform(({ value }) => normalizeUsername(value) ?? value)
+  @IsUsername()
+  username!: string;
+
+  @ApiPropertyOptional({ example: 'ana.garcia@colegio.edu.pe' })
+  @IsOptional()
+  @Transform(({ value }) => normalizeEmail(value))
   @IsEmail()
-  email: string;
+  email?: string;
 
   @ApiProperty({ minLength: 8 })
   @IsString()
   @MinLength(8)
-  password: string;
+  password!: string;
 
   @ApiProperty({ example: 'Ana' })
   @IsString()
-  firstName: string;
+  firstName!: string;
 
   @ApiProperty({ example: 'García' })
   @IsString()
-  lastName: string;
+  lastName!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   phone?: string;
 
-  // Student-specific fields
   @ApiPropertyOptional({ example: '2025-001' })
   @IsOptional()
   @IsString()

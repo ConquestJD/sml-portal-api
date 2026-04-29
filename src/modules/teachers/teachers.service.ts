@@ -3,6 +3,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { hashPassword } from '../../common/utils/password.util';
 import { CreateTeacherDto, QueryTeachersDto } from './dto/create-teacher.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
+import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
+import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class TeachersService {
@@ -17,6 +19,7 @@ export class TeachersService {
     if (search) {
       where.user = {
         OR: [
+          { username: { contains: search, mode: 'insensitive' } },
           { firstName: { contains: search, mode: 'insensitive' } },
           { lastName: { contains: search, mode: 'insensitive' } },
           { email: { contains: search, mode: 'insensitive' } },
@@ -30,7 +33,7 @@ export class TeachersService {
         skip,
         take,
         include: {
-          user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
+          user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
           assignments: { where: { isActive: true }, include: { course: true, section: true } },
         },
         orderBy: { user: { lastName: 'asc' } },
@@ -42,8 +45,10 @@ export class TeachersService {
   }
 
   async create(dto: CreateTeacherDto) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw new ConflictException('Email already registered');
+    const username = normalizeUsername(dto.username)!;
+    const email = normalizeEmail(dto.email);
+
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
     const teacherRole = await this.prisma.role.findUnique({ where: { name: 'TEACHER' } });
     if (!teacherRole) throw new BadRequestException('TEACHER role not configured');
@@ -55,7 +60,8 @@ export class TeachersService {
     const passwordHash = await hashPassword(dto.password);
     await this.prisma.user.create({
       data: {
-        email: dto.email,
+        username,
+        email,
         passwordHash,
         firstName: dto.firstName,
         lastName: dto.lastName,
@@ -67,13 +73,13 @@ export class TeachersService {
       },
     });
 
-    // Return Teacher as root with user nested — consistent with findOne/findAll
     return this.prisma.teacher.findUnique({
       where: { teacherCode },
       include: {
         user: {
           select: {
             id: true,
+            username: true,
             email: true,
             firstName: true,
             lastName: true,
@@ -91,7 +97,7 @@ export class TeachersService {
     const teacher = await this.prisma.teacher.findUnique({
       where: { id },
       include: {
-        user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
+        user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
         assignments: { include: { course: true, section: true } },
       },
     });

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { R2Service } from '../files/r2.service';
 import { FilesService } from '../files/files.service';
@@ -7,6 +7,7 @@ import {
   QueryAnnouncementsDto,
 } from './dto/create-announcement.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
+import { Prisma } from '@prisma/client';
 
 @Injectable()
 export class AnnouncementsService {
@@ -16,21 +17,117 @@ export class AnnouncementsService {
     private r2: R2Service,
   ) {}
 
+  /** Asignaciones docentes que un alumno debe ver (sección activa + grado/nivel del curso). */
+  private async visibleAssignmentIdsForStudent(userId: string): Promise<string[]> {
+    const student = await this.prisma.student.findUnique({
+      where: { userId },
+      include: { enrollments: { where: { status: 'ACTIVE' }, take: 1 } },
+    });
+    if (!student?.enrollments[0]) return [];
+    const sectionId = student.enrollments[0].sectionId;
+    const assignments = await this.prisma.teacherAssignment.findMany({
+      where: { sectionId, isActive: true },
+      include: { course: true },
+    });
+    const g = (student.grade ?? '').trim();
+    const lv = (student.level ?? '').trim();
+    return assignments
+      .filter((a) => {
+        const cg = (a.course.grade ?? '').trim();
+        const cl = (a.course.level ?? '').trim();
+        if (g && cg && cg !== g) return false;
+        if (lv && cl && cl !== lv) return false;
+        return true;
+      })
+      .map((a) => a.id);
+  }
+
+  private async visibleAssignmentIdsForParent(userId: string): Promise<string[]> {
+    const parent = await this.prisma.parent.findUnique({
+      where: { userId },
+      include: {
+        children: {
+          include: {
+            student: {
+              include: { enrollments: { where: { status: 'ACTIVE' }, take: 1 } },
+            },
+          },
+        },
+      },
+    });
+    if (!parent) return [];
+    const ids = new Set<string>();
+    for (const link of parent.children) {
+      const s = link.student;
+      const en = s.enrollments[0];
+      if (!en) continue;
+      const assignments = await this.prisma.teacherAssignment.findMany({
+        where: { sectionId: en.sectionId, isActive: true },
+        include: { course: true },
+      });
+      const g = (s.grade ?? '').trim();
+      const lv = (s.level ?? '').trim();
+      for (const a of assignments) {
+        const cg = (a.course.grade ?? '').trim();
+        const cl = (a.course.level ?? '').trim();
+        if (g && cg && cg !== g) continue;
+        if (lv && cl && cl !== lv) continue;
+        ids.add(a.id);
+      }
+    }
+    return [...ids];
+  }
+
   async findAll(query: QueryAnnouncementsDto, userId: string, userRole: string) {
     const { page = 1, pageSize = 20, type, priority, read, search } = query;
     const { skip, take } = paginationToSkipTake(Number(page), Number(pageSize));
+    const now = new Date();
 
-    const where: any = {
-      targetRoles: { has: userRole },
-    };
-    if (type) where.type = type;
-    if (priority) where.priority = priority;
-    if (search) {
-      where.OR = [
-        { title: { contains: search, mode: 'insensitive' } },
-        { content: { contains: search, mode: 'insensitive' } },
-      ];
+    const andParts: Prisma.AnnouncementWhereInput[] = [
+      {
+        OR: [{ publishedAt: null }, { publishedAt: { lte: now } }],
+      },
+      {
+        OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+      },
+    ];
+
+    if (userRole === 'TEACHER') {
+      andParts.push({
+        OR: [{ targetRoles: { has: 'TEACHER' } }, { authorId: userId }],
+      });
+    } else {
+      andParts.push({ targetRoles: { has: userRole } });
     }
+
+    if (userRole === 'STUDENT') {
+      const ids = await this.visibleAssignmentIdsForStudent(userId);
+      andParts.push(
+        ids.length > 0
+          ? { OR: [{ teacherAssignmentId: null }, { teacherAssignmentId: { in: ids } }] }
+          : { teacherAssignmentId: null },
+      );
+    } else if (userRole === 'PARENT') {
+      const ids = await this.visibleAssignmentIdsForParent(userId);
+      andParts.push(
+        ids.length > 0
+          ? { OR: [{ teacherAssignmentId: null }, { teacherAssignmentId: { in: ids } }] }
+          : { teacherAssignmentId: null },
+      );
+    }
+
+    if (type) andParts.push({ type });
+    if (priority) andParts.push({ priority });
+    if (search) {
+      andParts.push({
+        OR: [
+          { title: { contains: search, mode: 'insensitive' } },
+          { content: { contains: search, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    const where: Prisma.AnnouncementWhereInput = { AND: andParts };
 
     const [announcements, total] = await Promise.all([
       this.prisma.announcement.findMany({
@@ -53,7 +150,6 @@ export class AnnouncementsService {
       readAt: a.reads[0]?.readAt ?? null,
     }));
 
-    // Apply read filter
     const filtered = read !== undefined ? data.filter((a) => a.isRead === (read === 'true')) : data;
 
     return { success: true, data: filtered, meta: buildPaginationMeta(total, Number(page), Number(pageSize)) };

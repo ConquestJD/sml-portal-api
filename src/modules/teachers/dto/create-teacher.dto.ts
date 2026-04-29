@@ -1,23 +1,32 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
 
 export class CreateTeacherDto {
-  @ApiProperty()
+  @ApiProperty({ example: 'carlos.mendoza', description: 'Username único (3-30, [a-z0-9._-])' })
+  @Transform(({ value }) => normalizeUsername(value) ?? value)
+  @IsUsername()
+  username!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(({ value }) => normalizeEmail(value))
   @IsEmail()
-  email: string;
+  email?: string;
 
   @ApiProperty({ minLength: 8 })
   @IsString()
   @MinLength(8)
-  password: string;
+  password!: string;
 
   @ApiProperty()
   @IsString()
-  firstName: string;
+  firstName!: string;
 
   @ApiProperty()
   @IsString()
-  lastName: string;
+  lastName!: string;
 
   @ApiPropertyOptional()
   @IsOptional()

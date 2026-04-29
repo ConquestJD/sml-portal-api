@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
+import { buildStudentVisibleAssignmentsWhere } from './student-course-access.helper';
 
 @Injectable()
 export class StudentPortalService {
@@ -17,43 +19,66 @@ export class StudentPortalService {
     return student;
   }
 
+  private async getStudentPortalContext(userId: string) {
+    const student = await this.getStudentByUserId(userId);
+    const enrollment = await this.prisma.enrollment.findFirst({
+      where: { studentId: student.id, status: 'ACTIVE' },
+      include: { section: true },
+      orderBy: { enrolledAt: 'desc' },
+    });
+    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
+    return { student, enrollment, visibleWhere };
+  }
+
+  private async assertAssignmentAccess(
+    userId: string,
+    assignmentId: string,
+  ): Promise<{ student: { id: string }; visibleWhere: Prisma.TeacherAssignmentWhereInput }> {
+    const { student, visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) throw new ForbiddenException('Not enrolled');
+    const ok = await this.prisma.teacherAssignment.findFirst({
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
+      select: { id: true },
+    });
+    if (!ok) throw new NotFoundException('Course not found');
+    return { student, visibleWhere };
+  }
+
   // ── COURSES ───────────────────────────────────────────────────────────────
 
   async getCourses(userId: string, query: { search?: string; period?: string }) {
-    const student = await this.getStudentByUserId(userId);
-    const activeEnrollment = await this.prisma.enrollment.findFirst({
-      where: { studentId: student.id, status: 'ACTIVE' },
-      include: { section: true },
-    });
-    if (!activeEnrollment) return [];
+    const { visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) return [];
 
     const assignments = await this.prisma.teacherAssignment.findMany({
-      where: { sectionId: activeEnrollment.sectionId, isActive: true },
+      where: visibleWhere,
       include: {
         course: { include: { units: true } },
-        teacher: { include: { user: { select: { firstName: true, lastName: true } } } },
+        teacher: { include: { user: { select: { firstName: true, lastName: true, avatarUrl: true } } } },
+        section: { include: { academicYear: true } },
       },
     });
     return assignments;
   }
 
   async getCourse(userId: string, assignmentId: string) {
-    const student = await this.getStudentByUserId(userId);
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { studentId: student.id, status: 'ACTIVE' },
-    });
-    if (!enrollment) throw new ForbiddenException('Not enrolled');
+    const { visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) throw new ForbiddenException('Not enrolled');
 
     const assignment = await this.prisma.teacherAssignment.findFirst({
-      where: { id: assignmentId, sectionId: enrollment.sectionId },
-      include: { course: true, teacher: { include: { user: true } } },
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
+      include: {
+        course: true,
+        teacher: { include: { user: true } },
+        section: { include: { academicYear: true } },
+      },
     });
     if (!assignment) throw new NotFoundException('Course not found');
     return assignment;
   }
 
   async getCourseUnits(userId: string, assignmentId: string) {
-    const student = await this.getStudentByUserId(userId);
+    await this.assertAssignmentAccess(userId, assignmentId);
     const assignment = await this.prisma.teacherAssignment.findUnique({
       where: { id: assignmentId },
       include: { course: { include: { units: { orderBy: { order: 'asc' } } } } },
@@ -63,7 +88,7 @@ export class StudentPortalService {
   }
 
   async getCourseTasks(userId: string, assignmentId: string) {
-    const student = await this.getStudentByUserId(userId);
+    const { student } = await this.assertAssignmentAccess(userId, assignmentId);
     const tasks = await this.prisma.task.findMany({
       where: { teacherAssignmentId: assignmentId, status: 'PUBLISHED' },
       include: {
@@ -76,7 +101,7 @@ export class StudentPortalService {
   }
 
   async getCourseGrades(userId: string, assignmentId: string) {
-    const student = await this.getStudentByUserId(userId);
+    const { student } = await this.assertAssignmentAccess(userId, assignmentId);
     return this.prisma.grade.findMany({
       where: { teacherAssignmentId: assignmentId, studentId: student.id },
       include: { period: true },
@@ -85,7 +110,7 @@ export class StudentPortalService {
   }
 
   async downloadCourseMaterial(userId: string, assignmentId: string, unitId: string): Promise<string> {
-    const student = await this.getStudentByUserId(userId);
+    await this.assertAssignmentAccess(userId, assignmentId);
     const material = await this.prisma.material.findFirst({
       where: { teacherAssignmentId: assignmentId, unitId },
       include: { files: true },
@@ -97,12 +122,11 @@ export class StudentPortalService {
   // ── TASKS ─────────────────────────────────────────────────────────────────
 
   async getTasks(userId: string, query: { status?: string; search?: string; courseId?: string }) {
-    const student = await this.getStudentByUserId(userId);
-    const enrollment = await this.prisma.enrollment.findFirst({ where: { studentId: student.id, status: 'ACTIVE' } });
-    if (!enrollment) return [];
+    const { student, visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) return [];
 
     const assignmentIds = await this.prisma.teacherAssignment
-      .findMany({ where: { sectionId: enrollment.sectionId, isActive: true }, select: { id: true } })
+      .findMany({ where: visibleWhere, select: { id: true } })
       .then((a) => a.map((x) => x.id));
 
     const where: any = {
@@ -137,17 +161,32 @@ export class StudentPortalService {
   }
 
   async getTask(userId: string, taskId: string) {
-    const student = await this.getStudentByUserId(userId);
+    const { student, visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) throw new ForbiddenException('Not enrolled');
+
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
       include: { attachments: true, unit: true, submissions: { where: { studentId: student.id }, include: { attachments: true } } },
     });
     if (!task) throw new NotFoundException('Task not found');
+
+    const ok = await this.prisma.teacherAssignment.findFirst({
+      where: { AND: [{ id: task.teacherAssignmentId }, visibleWhere] },
+      select: { id: true },
+    });
+    if (!ok) throw new NotFoundException('Task not found');
+
     return { ...task, mySubmission: task.submissions[0] ?? null };
   }
 
   async submitTask(userId: string, taskId: string, content: string, files?: Express.Multer.File[]) {
     const student = await this.getStudentByUserId(userId);
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, teacherAssignmentId: true },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    await this.assertAssignmentAccess(userId, task.teacherAssignmentId);
 
     const submission = await this.prisma.submission.upsert({
       where: { taskId_studentId: { taskId, studentId: student.id } },
@@ -162,6 +201,13 @@ export class StudentPortalService {
   }
 
   async downloadTaskMaterial(userId: string, taskId: string, fileId: string): Promise<string> {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, teacherAssignmentId: true },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    await this.assertAssignmentAccess(userId, task.teacherAssignmentId);
+
     const file = await this.prisma.fileObject.findFirst({ where: { id: fileId, taskId } });
     if (!file) throw new NotFoundException('File not found');
     return this.r2.getPresignedUrl(file.bucketKey);

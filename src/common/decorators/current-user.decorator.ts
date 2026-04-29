@@ -2,7 +2,8 @@ import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
 export interface JwtPayload {
   sub: string;
-  email: string;
+  username: string;
+  email?: string | null;
   role: string;
   iat?: number;
   exp?: number;

@@ -1,6 +1,9 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { CoursesService, CreateCourseDto, QueryCoursesDto } from './courses.service';
+import { CoursesService } from './courses.service';
+import { CreateCourseDto } from './dto/create-course.dto';
+import { UpdateCourseDto } from './dto/update-course.dto';
+import { QueryCoursesDto } from './dto/query-courses.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 
@@ -31,7 +34,7 @@ export class CoursesController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar curso' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateCourseDto>) {
+  update(@Param('id') id: string, @Body() dto: UpdateCourseDto) {
     return this.coursesService.update(id, dto);
   }
 

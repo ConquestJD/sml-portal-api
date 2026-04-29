@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
-import { TaskStatus, AttendanceStatus } from '@prisma/client';
+import { Prisma, TaskStatus, AttendanceStatus, TaskDeliveryType, AnnouncementType, AnnouncementPriority } from '@prisma/client';
 
 @Injectable()
 export class TeacherPortalService {
@@ -56,20 +56,53 @@ export class TeacherPortalService {
     return this.validateAssignment(teacher.id, assignmentId);
   }
 
-  async getCourseStudents(userId: string, assignmentId: string, search?: string) {
+  async getCourseStudents(
+    userId: string,
+    assignmentId: string,
+    filters: { search?: string; grade?: string; level?: string } = {},
+  ) {
     const teacher = await this.getTeacherByUserId(userId);
     const assignment = await this.validateAssignment(teacher.id, assignmentId);
 
-    const where: any = { sectionId: assignment.sectionId, status: 'ACTIVE' };
-    if (search) {
-      where.student = {
-        user: { OR: [{ firstName: { contains: search, mode: 'insensitive' } }, { lastName: { contains: search, mode: 'insensitive' } }] },
+    // The criterion for "students of this course" is grade (and optional level)
+    // alignment between the course and the student profile (matching admin's
+    // student listing model). Section-based enrollment is used elsewhere (e.g.
+    // attendance, grades) but is not the source of truth for visibility here.
+    const targetGrade =
+      filters.grade ?? assignment.course.grade ?? assignment.section?.grade ?? undefined;
+    const targetLevel =
+      filters.level ?? assignment.course.level ?? assignment.section?.level ?? undefined;
+
+    const where: Prisma.StudentWhereInput = { status: 'ACTIVE' };
+    if (targetGrade) {
+      where.grade = { equals: targetGrade, mode: 'insensitive' };
+    }
+    if (targetLevel) {
+      where.level = { equals: targetLevel, mode: 'insensitive' };
+    }
+    if (filters.search) {
+      where.user = {
+        OR: [
+          { firstName: { contains: filters.search, mode: 'insensitive' } },
+          { lastName: { contains: filters.search, mode: 'insensitive' } },
+        ],
       };
     }
 
-    return this.prisma.enrollment.findMany({
+    return this.prisma.student.findMany({
       where,
-      include: { student: { include: { user: { select: { id: true, firstName: true, lastName: true, email: true, avatarUrl: true } } } } },
+      include: {
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+      orderBy: [{ user: { lastName: 'asc' } }, { user: { firstName: 'asc' } }],
     });
   }
 
@@ -77,12 +110,27 @@ export class TeacherPortalService {
     const teacher = await this.getTeacherByUserId(userId);
     const assignment = await this.validateAssignment(teacher.id, assignmentId);
 
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { sectionId: assignment.sectionId, studentId, status: 'ACTIVE' },
-      include: { student: { include: { user: { select: { firstName: true, lastName: true, email: true, avatarUrl: true } } } } },
+    const targetGrade = assignment.course.grade ?? assignment.section?.grade ?? undefined;
+    const targetLevel = assignment.course.level ?? assignment.section?.level ?? undefined;
+
+    const where: Prisma.StudentWhereInput = { id: studentId, status: 'ACTIVE' };
+    if (targetGrade) {
+      where.grade = { equals: targetGrade, mode: 'insensitive' };
+    }
+    if (targetLevel) {
+      where.level = { equals: targetLevel, mode: 'insensitive' };
+    }
+
+    const student = await this.prisma.student.findFirst({
+      where,
+      include: {
+        user: {
+          select: { firstName: true, lastName: true, email: true, avatarUrl: true },
+        },
+      },
     });
-    if (!enrollment) throw new NotFoundException('Student not in this section');
-    return enrollment;
+    if (!student) throw new NotFoundException('Student not in this course');
+    return student;
   }
 
   // ── TASKS ─────────────────────────────────────────────────────────────────
@@ -95,7 +143,7 @@ export class TeacherPortalService {
     if (query.status) where.status = query.status;
     if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
 
-    return this.prisma.task.findMany({
+    const list = await this.prisma.task.findMany({
       where,
       include: {
         attachments: true,
@@ -104,6 +152,7 @@ export class TeacherPortalService {
       },
       orderBy: { dueDate: 'asc' },
     });
+    return list.map((t) => this.mapTaskForApi(t));
   }
 
   async getTask(userId: string, assignmentId: string, taskId: string) {
@@ -115,7 +164,7 @@ export class TeacherPortalService {
       include: { attachments: true, unit: true, submissions: { include: { student: { include: { user: true } } } } },
     });
     if (!task) throw new NotFoundException('Task not found');
-    return task;
+    return this.mapTaskForApi(task);
   }
 
   async createTask(
@@ -127,33 +176,78 @@ export class TeacherPortalService {
     const teacher = await this.getTeacherByUserId(userId);
     await this.validateAssignment(teacher.id, assignmentId);
 
+    const {
+      maxScore: rawMaxScore,
+      dueDate: rawDue,
+      deliveryType: rawDelivery,
+      title,
+      description,
+      status,
+      unitId,
+    } = data ?? {};
+    const maxScoreNum =
+      rawMaxScore !== undefined && rawMaxScore !== null && rawMaxScore !== ''
+        ? Number(rawMaxScore)
+        : 20;
+
     const task = await this.prisma.task.create({
       data: {
-        ...data,
+        title: String(title ?? ''),
+        description:
+          description != null && String(description).trim() !== '' ? String(description) : undefined,
+        status: (status as TaskStatus) || 'DRAFT',
+        unitId: unitId != null && String(unitId).trim() !== '' ? String(unitId) : undefined,
+        deliveryType: this.parseTaskDelivery(rawDelivery),
+        maxScore: Number.isFinite(maxScoreNum) ? maxScoreNum : 20,
         teacherAssignmentId: assignmentId,
         teacherId: teacher.id,
-        dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
+        dueDate: rawDue ? new Date(rawDue) : undefined,
       },
     });
 
     if (files?.length) {
-      await this.filesService.uploadMany(files, `tasks/${task.id}`, userId, 'task', task.id);
+      const toUpload = files.filter(
+        (f) => f?.buffer && f.buffer.length > 0 && (f.originalname ?? '').length > 0,
+      );
+      if (toUpload.length) {
+        await this.filesService.uploadMany(toUpload, `tasks/${task.id}`, userId, 'task', task.id);
+      }
     }
 
-    return task;
+    return this.mapTaskForApi(task);
   }
 
   async updateTask(userId: string, assignmentId: string, taskId: string, data: any) {
     const teacher = await this.getTeacherByUserId(userId);
     await this.validateAssignment(teacher.id, assignmentId);
 
-    const task = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
-    if (!task) throw new NotFoundException('Task not found');
+    const existing = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
+    if (!existing) throw new NotFoundException('Task not found');
 
-    return this.prisma.task.update({
+    const { maxScore: rawMax, dueDate: rawDue, deliveryType: rawDel, title, description, status, unitId } = data ?? {};
+    const payload: Prisma.TaskUncheckedUpdateInput = {};
+    if (title !== undefined) payload.title = String(title);
+    if (description !== undefined) {
+      payload.description = String(description).trim() === '' ? null : String(description);
+    }
+    if (status !== undefined) payload.status = status as TaskStatus;
+    if (unitId !== undefined) {
+      payload.unitId = String(unitId).trim() === '' ? null : String(unitId);
+    }
+    if (rawDel !== undefined) payload.deliveryType = this.parseTaskDelivery(rawDel);
+    if (rawDue !== undefined && rawDue !== null && String(rawDue).trim() !== '') {
+      payload.dueDate = new Date(rawDue);
+    }
+    if (rawMax !== undefined && rawMax !== null && rawMax !== '') {
+      const n = Number(rawMax);
+      if (Number.isFinite(n)) payload.maxScore = n;
+    }
+
+    const task = await this.prisma.task.update({
       where: { id: taskId },
-      data: { ...data, dueDate: data.dueDate ? new Date(data.dueDate) : undefined },
+      data: payload,
     });
+    return this.mapTaskForApi(task);
   }
 
   async deleteTask(userId: string, assignmentId: string, taskId: string) {
@@ -171,20 +265,53 @@ export class TeacherPortalService {
 
   async getSubmissions(userId: string, assignmentId: string, taskId: string, query: { status?: string; search?: string }) {
     const teacher = await this.getTeacherByUserId(userId);
-    await this.validateAssignment(teacher.id, assignmentId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
 
-    const where: any = { taskId };
-    if (query.status) where.status = query.status;
-    if (query.search) {
-      where.student = {
-        user: { OR: [{ firstName: { contains: query.search, mode: 'insensitive' } }, { lastName: { contains: query.search, mode: 'insensitive' } }] },
+    const task = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
+    if (!task) throw new NotFoundException('Task not found');
+
+    const students = await this.getCourseStudents(userId, assignmentId, {
+      search: query.search,
+      grade: assignment.course.grade ?? undefined,
+      level: assignment.course.level ?? undefined,
+    });
+
+    const subs = await this.prisma.submission.findMany({
+      where: { taskId },
+      include: {
+        student: { include: { user: { select: { firstName: true, lastName: true, avatarUrl: true } } } },
+        attachments: true,
+      },
+    });
+    const byStudentId = new Map(subs.map((s) => [s.studentId, s]));
+
+    const rows = students.map((st) => {
+      const sub = byStudentId.get(st.id);
+      if (sub) return sub;
+      return {
+        id: null as string | null,
+        taskId,
+        studentId: st.id,
+        status: 'PENDING' as const,
+        content: null as string | null,
+        score: null as number | null,
+        feedback: null as string | null,
+        submittedAt: null as Date | null,
+        gradedAt: null as Date | null,
+        student: {
+          id: st.id,
+          studentCode: st.studentCode,
+          user: st.user,
+        },
+        attachments: [] as [],
       };
-    }
+    });
 
-    return this.prisma.submission.findMany({
-      where,
-      include: { student: { include: { user: { select: { firstName: true, lastName: true, avatarUrl: true } } } }, attachments: true },
-      orderBy: { submittedAt: 'desc' },
+    return rows.sort((a, b) => {
+      const ln = (x: (typeof rows)[0]) => x.student.user.lastName?.toLowerCase() ?? '';
+      const fn = (x: (typeof rows)[0]) => x.student.user.firstName?.toLowerCase() ?? '';
+      const c = ln(a).localeCompare(ln(b));
+      return c !== 0 ? c : fn(a).localeCompare(fn(b));
     });
   }
 
@@ -192,12 +319,98 @@ export class TeacherPortalService {
     const teacher = await this.getTeacherByUserId(userId);
     await this.validateAssignment(teacher.id, assignmentId);
 
+    const task = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
+    if (!task) throw new NotFoundException('Task not found');
+
     const submission = await this.prisma.submission.findFirst({ where: { id: submissionId, taskId } });
     if (!submission) throw new NotFoundException('Submission not found');
+
+    if (task.deliveryType !== 'EN_CLASE' && !submission.submittedAt) {
+      throw new BadRequestException(
+        'El estudiante debe entregar la tarea en el portal antes de poder calificarla.',
+      );
+    }
 
     return this.prisma.submission.update({
       where: { id: submissionId },
       data: { score: data.score, feedback: data.feedback, status: 'GRADED', gradedAt: new Date() },
+      include: {
+        student: { include: { user: { select: { firstName: true, lastName: true, avatarUrl: true } } } },
+        attachments: true,
+      },
+    });
+  }
+
+  /**
+   * Califica por estudiante: crea la fila de entrega si la tarea es EN_CLASE y aún no existe;
+   * para el resto de tipos exige una entrega con `submittedAt` (salvo actualizar nota ya creada).
+   */
+  async gradeStudentSubmission(
+    userId: string,
+    assignmentId: string,
+    taskId: string,
+    data: { studentId: string; score: number; feedback?: string },
+  ) {
+    const teacher = await this.getTeacherByUserId(userId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
+
+    const task = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
+    if (!task) throw new NotFoundException('Task not found');
+
+    const roster = await this.getCourseStudents(userId, assignmentId, {
+      grade: assignment.course.grade ?? undefined,
+      level: assignment.course.level ?? undefined,
+    });
+    if (!roster.some((s) => s.id === data.studentId)) {
+      throw new ForbiddenException('El estudiante no pertenece a la nómina de este curso');
+    }
+
+    const existing = await this.prisma.submission.findUnique({
+      where: { taskId_studentId: { taskId, studentId: data.studentId } },
+    });
+
+    const inClass = task.deliveryType === 'EN_CLASE';
+
+    if (!inClass) {
+      if (!existing?.submittedAt) {
+        throw new BadRequestException(
+          'El estudiante debe entregar la tarea en el portal antes de poder calificarla.',
+        );
+      }
+    }
+
+    const include = {
+      student: { include: { user: { select: { firstName: true, lastName: true, avatarUrl: true } } } },
+      attachments: true,
+    };
+
+    if (existing) {
+      return this.prisma.submission.update({
+        where: { id: existing.id },
+        data: {
+          score: data.score,
+          feedback: data.feedback ?? null,
+          status: 'GRADED',
+          gradedAt: new Date(),
+        },
+        include,
+      });
+    }
+
+    if (!inClass) {
+      throw new BadRequestException('No hay entrega registrada para este estudiante.');
+    }
+
+    return this.prisma.submission.create({
+      data: {
+        taskId,
+        studentId: data.studentId,
+        score: data.score,
+        feedback: data.feedback ?? null,
+        status: 'GRADED',
+        gradedAt: new Date(),
+      },
+      include,
     });
   }
 
@@ -329,6 +542,83 @@ export class TeacherPortalService {
     return { message: 'Material deleted' };
   }
 
+  // ── COMUNICADOS (curso) ────────────────────────────────────────────────────
+
+  async getCourseAnnouncements(userId: string, assignmentId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    return this.prisma.announcement.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        author: { select: { firstName: true, lastName: true } },
+        attachments: true,
+      },
+    });
+  }
+
+  async createCourseAnnouncement(
+    userId: string,
+    assignmentId: string,
+    data: { title: string; content: string; type?: string; priority?: string },
+    files?: Express.Multer.File[],
+  ) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const type = this.parseAnnouncementType(data.type);
+    const priority = this.parseAnnouncementPriority(data.priority);
+
+    const announcement = await this.prisma.announcement.create({
+      data: {
+        authorId: userId,
+        teacherAssignmentId: assignmentId,
+        title: String(data.title ?? '').trim(),
+        content: String(data.content ?? '').trim(),
+        type,
+        priority,
+        targetRoles: ['STUDENT', 'PARENT'],
+        publishedAt: new Date(),
+      },
+    });
+
+    if (files?.length) {
+      const toUpload = files.filter(
+        (f) => f?.buffer && f.buffer.length > 0 && (f.originalname ?? '').length > 0,
+      );
+      if (toUpload.length) {
+        await this.filesService.uploadMany(
+          toUpload,
+          `announcements/${announcement.id}`,
+          userId,
+          'announcement',
+          announcement.id,
+        );
+      }
+    }
+
+    return this.prisma.announcement.findUnique({
+      where: { id: announcement.id },
+      include: {
+        author: { select: { firstName: true, lastName: true } },
+        attachments: true,
+      },
+    });
+  }
+
+  private parseAnnouncementType(raw?: string): AnnouncementType {
+    const u = (raw ?? 'GENERAL').toString().toUpperCase();
+    if (u === 'ACADEMIC' || u === 'EVENT' || u === 'URGENT' || u === 'GENERAL') return u as AnnouncementType;
+    return 'GENERAL';
+  }
+
+  private parseAnnouncementPriority(raw?: string): AnnouncementPriority {
+    const u = (raw ?? 'MEDIUM').toString().toUpperCase();
+    if (u === 'LOW' || u === 'MEDIUM' || u === 'HIGH') return u as AnnouncementPriority;
+    return 'MEDIUM';
+  }
+
   // ── PROFILE ───────────────────────────────────────────────────────────────
 
   async getProfile(userId: string) {
@@ -357,5 +647,42 @@ export class TeacherPortalService {
     const result = await this.r2.upload(file, `profiles/${userId}`);
     await this.prisma.user.update({ where: { id: userId }, data: { avatarUrl: result.url } });
     return { avatarUrl: result.url };
+  }
+
+  private parseTaskDelivery(raw: unknown): TaskDeliveryType {
+    if (raw === 'TEXTO' || raw === 'AMBOS' || raw === 'EN_CLASE' || raw === 'ARCHIVO') {
+      return raw as TaskDeliveryType;
+    }
+    const r = String(raw ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '_');
+    if (r === 'texto') return 'TEXTO';
+    if (r === 'ambos') return 'AMBOS';
+    if (r === 'clase' || r === 'en_clase' || r === 'enclase') return 'EN_CLASE';
+    if (r === 'archivo' || r === 'file') return 'ARCHIVO';
+    return 'ARCHIVO';
+  }
+
+  private deliveryTypeToApi(d: TaskDeliveryType): string {
+    switch (d) {
+      case 'TEXTO':
+        return 'texto';
+      case 'AMBOS':
+        return 'ambos';
+      case 'EN_CLASE':
+        return 'clase';
+      default:
+        return 'archivo';
+    }
+  }
+
+  /** Expone `deliveryType` en slugs del front (`archivo` | `texto` | `ambos` | `clase`). */
+  private mapTaskForApi<T extends Record<string, unknown>>(task: T) {
+    const dt = (task.deliveryType as TaskDeliveryType | undefined) ?? 'ARCHIVO';
+    return {
+      ...task,
+      deliveryType: this.deliveryTypeToApi(dt),
+    };
   }
 }

@@ -1,8 +1,10 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { hashPassword } from '../../common/utils/password.util';
 import { CreateParentDto, QueryParentsDto } from './dto/create-parent.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
+import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
+import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class ParentsService {
@@ -16,6 +18,7 @@ export class ParentsService {
     if (search) {
       where.user = {
         OR: [
+          { username: { contains: search, mode: 'insensitive' } },
           { firstName: { contains: search, mode: 'insensitive' } },
           { lastName: { contains: search, mode: 'insensitive' } },
           { email: { contains: search, mode: 'insensitive' } },
@@ -30,8 +33,8 @@ export class ParentsService {
         skip,
         take,
         include: {
-          user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true } },
-          children: { include: { student: { include: { user: { select: { firstName: true, lastName: true } } } } } },
+          user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true } },
+          children: { include: { student: { include: { user: { select: { username: true, firstName: true, lastName: true } } } } } },
         },
       }),
       this.prisma.parent.count({ where }),
@@ -41,16 +44,19 @@ export class ParentsService {
   }
 
   async create(dto: CreateParentDto) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw new ConflictException('Email already registered');
+    const username = normalizeUsername(dto.username)!;
+    const email = normalizeEmail(dto.email);
+
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
     const parentRole = await this.prisma.role.findUnique({ where: { name: 'PARENT' } });
     if (!parentRole) throw new BadRequestException('PARENT role not configured');
 
     const passwordHash = await hashPassword(dto.password);
-    await this.prisma.user.create({
+    const created = await this.prisma.user.create({
       data: {
-        email: dto.email,
+        username,
+        email,
         passwordHash,
         firstName: dto.firstName,
         lastName: dto.lastName,
@@ -63,15 +69,16 @@ export class ParentsService {
           },
         },
       },
+      include: { parent: true },
     });
 
-    // Return Parent as root with user nested — consistent with findOne/findAll
-    const parent = await this.prisma.parent.findFirst({
-      where: { user: { email: dto.email } },
+    const parent = await this.prisma.parent.findUnique({
+      where: { id: created.parent!.id },
       include: {
         user: {
           select: {
             id: true,
+            username: true,
             email: true,
             firstName: true,
             lastName: true,
@@ -90,12 +97,12 @@ export class ParentsService {
     const parent = await this.prisma.parent.findUnique({
       where: { id },
       include: {
-        user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true } },
+        user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true } },
         children: {
           include: {
             student: {
               include: {
-                user: { select: { firstName: true, lastName: true, email: true } },
+                user: { select: { username: true, firstName: true, lastName: true, email: true } },
                 enrollments: { where: { status: 'ACTIVE' }, include: { section: true }, take: 1 },
               },
             },
@@ -141,7 +148,7 @@ export class ParentsService {
       include: {
         student: {
           include: {
-            user: { select: { firstName: true, lastName: true, email: true, avatarUrl: true } },
+            user: { select: { username: true, firstName: true, lastName: true, email: true, avatarUrl: true } },
             enrollments: { where: { status: 'ACTIVE' }, include: { section: true, academicYear: true }, take: 1 },
           },
         },

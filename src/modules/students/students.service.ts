@@ -14,6 +14,8 @@ import {
   buildPaginationMeta,
   paginationToSkipTake,
 } from '../../common/dtos/pagination.dto';
+import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
+import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class StudentsService {
@@ -34,6 +36,7 @@ export class StudentsService {
     if (search) {
       where.user = {
         OR: [
+          { username: { contains: search, mode: 'insensitive' } },
           { firstName: { contains: search, mode: 'insensitive' } },
           { lastName: { contains: search, mode: 'insensitive' } },
           { email: { contains: search, mode: 'insensitive' } },
@@ -53,7 +56,7 @@ export class StudentsService {
         skip,
         take,
         include: {
-          user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
+          user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
           enrollments: {
             where: { status: 'ACTIVE' },
             include: { section: true, academicYear: true },
@@ -73,8 +76,10 @@ export class StudentsService {
   }
 
   async create(dto: CreateStudentDto) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw new ConflictException('Email already registered');
+    const username = normalizeUsername(dto.username)!;
+    const email = normalizeEmail(dto.email);
+
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
     const studentRole = await this.prisma.role.findUnique({ where: { name: 'STUDENT' } });
     if (!studentRole) throw new BadRequestException('STUDENT role not configured');
@@ -82,13 +87,13 @@ export class StudentsService {
     const passwordHash = await hashPassword(dto.password);
     const studentCode = dto.studentCode || `STU-${Date.now()}`;
 
-    // Check unique code
     const existingCode = await this.prisma.student.findUnique({ where: { studentCode } });
     if (existingCode) throw new ConflictException('Student code already exists');
 
     await this.prisma.user.create({
       data: {
-        email: dto.email,
+        username,
+        email,
         passwordHash,
         firstName: dto.firstName,
         lastName: dto.lastName,
@@ -110,13 +115,13 @@ export class StudentsService {
       },
     });
 
-    // Return in the same shape as findOne/findAll: Student as root, user nested
     const student = await this.prisma.student.findUnique({
       where: { studentCode },
       include: {
         user: {
           select: {
             id: true,
+            username: true,
             email: true,
             firstName: true,
             lastName: true,
@@ -137,9 +142,9 @@ export class StudentsService {
     const student = await this.prisma.student.findUnique({
       where: { id },
       include: {
-        user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
+        user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
         enrollments: { include: { section: true, academicYear: true } },
-        parentLinks: { include: { parent: { include: { user: { select: { firstName: true, lastName: true, email: true, phone: true } } } } } },
+        parentLinks: { include: { parent: { include: { user: { select: { username: true, firstName: true, lastName: true, email: true, phone: true } } } } } },
       },
     });
     if (!student) throw new NotFoundException('Student not found');

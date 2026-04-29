@@ -12,7 +12,13 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { TeacherPortalService } from './teacher-portal.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
@@ -42,13 +48,22 @@ export class TeacherPortalController {
   }
 
   @Get('courses/:courseId/students')
-  @ApiOperation({ summary: 'Estudiantes del curso' })
+  @ApiOperation({
+    summary: 'Estudiantes del curso',
+    description:
+      'Lista los estudiantes activos cuyo grade (y level, si aplica) coincide con el del curso vinculado a la asignación docente. Acepta filtros opcionales `search`, `grade` y `level` que se aplican en servidor.',
+  })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'grade', required: false, type: String })
+  @ApiQuery({ name: 'level', required: false, type: String })
   getCourseStudents(
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Query('search') search?: string,
+    @Query('grade') grade?: string,
+    @Query('level') level?: string,
   ) {
-    return this.service.getCourseStudents(user.sub, courseId, search);
+    return this.service.getCourseStudents(user.sub, courseId, { search, grade, level });
   }
 
   @Get('courses/:courseId/students/:studentId')
@@ -132,6 +147,17 @@ export class TeacherPortalController {
     @Body() body: { score: number; feedback?: string },
   ) {
     return this.service.gradeSubmission(user.sub, courseId, taskId, submissionId, body);
+  }
+
+  @Post('courses/:courseId/tasks/:taskId/submissions/grade-student')
+  @ApiOperation({ summary: 'Calificar por estudiante (tarea en clase sin entrega previa o actualizar nota)' })
+  gradeStudentSubmission(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Body() body: { studentId: string; score: number; feedback?: string },
+  ) {
+    return this.service.gradeStudentSubmission(user.sub, courseId, taskId, body);
   }
 
   // ── ATTENDANCE ─────────────────────────────────────────────────────────────
@@ -219,6 +245,35 @@ export class TeacherPortalController {
     @Param('materialId') materialId: string,
   ) {
     return this.service.deleteMaterial(user.sub, courseId, materialId);
+  }
+
+  @Get('courses/:courseId/announcements')
+  @ApiOperation({ summary: 'Comunicados publicados en este curso' })
+  getCourseAnnouncements(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getCourseAnnouncements(user.sub, courseId);
+  }
+
+  @Post('courses/:courseId/announcements')
+  @UseInterceptors(FilesInterceptor('files', 5, { limits: { fileSize: 20 * 1024 * 1024 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Publicar comunicado al curso (alumnos y padres), envío inmediato' })
+  createCourseAnnouncement(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Body() body: any,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.service.createCourseAnnouncement(
+      user.sub,
+      courseId,
+      {
+        title: body?.title,
+        content: body?.content,
+        type: body?.type,
+        priority: body?.priority,
+      },
+      files,
+    );
   }
 
   // ── PROFILE ────────────────────────────────────────────────────────────────

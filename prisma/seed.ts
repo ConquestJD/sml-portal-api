@@ -103,8 +103,9 @@ async function main() {
   const adminRole = roles['ADMIN'];
 
   await prisma.user.upsert({
-    where: { email: 'admin@colegio.edu.pe' },
+    where: { username: 'admin' },
     create: {
+      username: 'admin',
       email: 'admin@colegio.edu.pe',
       passwordHash: adminPasswordHash,
       firstName: 'Admin',
@@ -154,8 +155,9 @@ async function main() {
   // Create sample teacher user
   const teacherHash = await argon2.hash('Teacher123!');
   const teacherUser = await prisma.user.upsert({
-    where: { email: 'profesor@colegio.edu.pe' },
+    where: { username: 'profesor' },
     create: {
+      username: 'profesor',
       email: 'profesor@colegio.edu.pe',
       passwordHash: teacherHash,
       firstName: 'Carlos',
@@ -189,8 +191,9 @@ async function main() {
   // Create sample student user
   const studentHash = await argon2.hash('Student123!');
   const studentUser = await prisma.user.upsert({
-    where: { email: 'estudiante@colegio.edu.pe' },
+    where: { username: 'estudiante' },
     create: {
+      username: 'estudiante',
       email: 'estudiante@colegio.edu.pe',
       passwordHash: studentHash,
       firstName: 'Ana',
@@ -217,8 +220,9 @@ async function main() {
   // Create sample parent user
   const parentHash = await argon2.hash('Parent123!');
   const parentUser = await prisma.user.upsert({
-    where: { email: 'padre@colegio.edu.pe' },
+    where: { username: 'padre' },
     create: {
+      username: 'padre',
       email: 'padre@colegio.edu.pe',
       passwordHash: parentHash,
       firstName: 'Luis',
@@ -244,10 +248,10 @@ async function main() {
 
   console.log('✅ Seed completed!');
   console.log('\n📋 Test credentials:');
-  console.log('  ADMIN:   admin@colegio.edu.pe     / Admin123!');
-  console.log('  TEACHER: profesor@colegio.edu.pe  / Teacher123!');
-  console.log('  STUDENT: estudiante@colegio.edu.pe/ Student123!');
-  console.log('  PARENT:  padre@colegio.edu.pe     / Parent123!');
+  console.log('  ADMIN:   admin       / Admin123!');
+  console.log('  TEACHER: profesor    / Teacher123!');
+  console.log('  STUDENT: estudiante  / Student123!');
+  console.log('  PARENT:  padre       / Parent123!');
 }
 
 main()

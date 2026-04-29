@@ -52,7 +52,8 @@ model RolePermission {
 
 model User {
   id           String      @id @default(cuid())
-  email        String      @unique
+  username     String      @unique
+  email        String?     @unique
   passwordHash String
   firstName    String
   lastName     String
@@ -74,6 +75,7 @@ model User {
   fileObjects   FileObject[]
 
   @@index([email])
+  @@index([username])
   @@index([roleId])
 }
 
@@ -246,6 +248,8 @@ model Course {
   level       String?
   hours       Int          @default(4)
   status      CourseStatus @default(ACTIVE)
+  schedule    Json?
+  color       String?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
@@ -267,6 +271,7 @@ model TeacherAssignment {
   updatedAt      DateTime @updatedAt
 
   tasks         Task[]
+  announcements Announcement[]
   attendances   Attendance[]
   grades        Grade[]
   materials     Material[]
@@ -330,6 +335,14 @@ enum TaskStatus {
   CLOSED
 }
 
+/** Cómo debe entregar el estudiante (portal alumno). `EN_CLASE` permite calificar sin entrega en línea. */
+enum TaskDeliveryType {
+  ARCHIVO
+  TEXTO
+  AMBOS
+  EN_CLASE
+}
+
 model Task {
   id                  String            @id @default(cuid())
   teacherAssignmentId String
@@ -342,6 +355,7 @@ model Task {
   description         String?
   dueDate             DateTime?
   maxScore            Float             @default(20)
+  deliveryType        TaskDeliveryType  @default(ARCHIVO)
   status              TaskStatus        @default(DRAFT)
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
@@ -472,6 +486,8 @@ model Announcement {
   id          String               @id @default(cuid())
   authorId    String
   author      User                 @relation("AnnouncementAuthor", fields: [authorId], references: [id])
+  teacherAssignmentId String?
+  teacherAssignment    TeacherAssignment? @relation(fields: [teacherAssignmentId], references: [id], onDelete: SetNull)
   title       String
   content     String
   type        AnnouncementType     @default(GENERAL)
@@ -484,6 +500,8 @@ model Announcement {
 
   attachments FileObject[]      @relation("AnnouncementAttachments")
   reads       AnnouncementRead[]
+
+  @@index([teacherAssignmentId])
 }
 
 model AnnouncementRead {

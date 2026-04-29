@@ -1,7 +1,6 @@
 import {
   Injectable,
   NotFoundException,
-  ConflictException,
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -14,6 +13,8 @@ import {
   paginationToSkipTake,
 } from '../../common/dtos/pagination.dto';
 import { UserStatus } from '@prisma/client';
+import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
+import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class UsersService {
@@ -24,12 +25,11 @@ export class UsersService {
     const { skip, take } = paginationToSkipTake(page, pageSize);
 
     const where: any = {};
-    if (role) {
-      where.role = { name: role };
-    }
+    if (role) where.role = { name: role };
     if (status) where.status = status;
     if (search) {
       where.OR = [
+        { username: { contains: search, mode: 'insensitive' } },
         { firstName: { contains: search, mode: 'insensitive' } },
         { lastName: { contains: search, mode: 'insensitive' } },
         { email: { contains: search, mode: 'insensitive' } },
@@ -55,8 +55,10 @@ export class UsersService {
   }
 
   async create(dto: CreateUserDto) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (existing) throw new ConflictException('Email already registered');
+    const username = normalizeUsername(dto.username)!;
+    const email = normalizeEmail(dto.email);
+
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
     const role = await this.prisma.role.findUnique({ where: { name: dto.role } });
     if (!role) throw new BadRequestException(`Role ${dto.role} not found`);
@@ -64,7 +66,8 @@ export class UsersService {
     const passwordHash = await hashPassword(dto.password);
     const user = await this.prisma.user.create({
       data: {
-        email: dto.email,
+        username,
+        email,
         passwordHash,
         firstName: dto.firstName,
         lastName: dto.lastName,
@@ -121,11 +124,10 @@ export class UsersService {
 
   async resetPassword(id: string) {
     await this.findOne(id);
-    // Generate temp password
     const tempPassword = Math.random().toString(36).slice(-10) + 'A1!';
     const passwordHash = await hashPassword(tempPassword);
     await this.prisma.user.update({ where: { id }, data: { passwordHash } });
-    // TODO: Send temp password via email
+    // TODO: Send temp password via email cuando el usuario tenga email configurado.
     return { message: 'Password reset. Temporary password sent to user email.', tempPassword };
   }
 
