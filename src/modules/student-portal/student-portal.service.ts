@@ -90,7 +90,7 @@ export class StudentPortalService {
   async getCourseTasks(userId: string, assignmentId: string) {
     const { student } = await this.assertAssignmentAccess(userId, assignmentId);
     const tasks = await this.prisma.task.findMany({
-      where: { teacherAssignmentId: assignmentId, status: 'PUBLISHED' },
+      where: { teacherAssignmentId: assignmentId },
       include: {
         attachments: true,
         submissions: { where: { studentId: student.id } },
@@ -131,7 +131,6 @@ export class StudentPortalService {
 
     const where: any = {
       teacherAssignmentId: { in: assignmentIds },
-      status: 'PUBLISHED',
     };
     if (query.courseId) where.teacherAssignmentId = query.courseId;
     if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
