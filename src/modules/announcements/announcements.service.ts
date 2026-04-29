@@ -8,6 +8,7 @@ import {
 } from './dto/create-announcement.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
 import { Prisma } from '@prisma/client';
+import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
 
 @Injectable()
 export class AnnouncementsService {
@@ -17,29 +18,40 @@ export class AnnouncementsService {
     private r2: R2Service,
   ) {}
 
-  /** Asignaciones docentes que un alumno debe ver (sección activa + grado/nivel del curso). */
+  /**
+   * Mismas reglas que el portal alumno (`buildStudentVisibleAssignmentsWhere`):
+   * matrícula + coincidencia de grado/nivel con el curso, no solo `sectionId` + filtro manual.
+   */
   private async visibleAssignmentIdsForStudent(userId: string): Promise<string[]> {
     const student = await this.prisma.student.findUnique({
       where: { userId },
-      include: { enrollments: { where: { status: 'ACTIVE' }, take: 1 } },
+      include: {
+        enrollments: {
+          where: { status: 'ACTIVE' },
+          take: 1,
+          include: { section: true, academicYear: true },
+        },
+      },
     });
-    if (!student?.enrollments[0]) return [];
-    const sectionId = student.enrollments[0].sectionId;
-    const assignments = await this.prisma.teacherAssignment.findMany({
-      where: { sectionId, isActive: true },
-      include: { course: true },
+    if (!student) return [];
+
+    const en = student.enrollments[0];
+    const enrollmentForAccess = en
+      ? {
+          sectionId: en.sectionId,
+          academicYearId: en.academicYearId,
+          section: { grade: en.section.grade, level: en.section.level },
+        }
+      : null;
+
+    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollmentForAccess, student);
+    if (!visibleWhere) return [];
+
+    const rows = await this.prisma.teacherAssignment.findMany({
+      where: visibleWhere,
+      select: { id: true },
     });
-    const g = (student.grade ?? '').trim();
-    const lv = (student.level ?? '').trim();
-    return assignments
-      .filter((a) => {
-        const cg = (a.course.grade ?? '').trim();
-        const cl = (a.course.level ?? '').trim();
-        if (g && cg && cg !== g) return false;
-        if (lv && cl && cl !== lv) return false;
-        return true;
-      })
-      .map((a) => a.id);
+    return rows.map((r) => r.id);
   }
 
   private async visibleAssignmentIdsForParent(userId: string): Promise<string[]> {
