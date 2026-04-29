@@ -60,9 +60,7 @@ export class AnnouncementsService {
       include: {
         children: {
           include: {
-            student: {
-              include: { enrollments: { where: { status: 'ACTIVE' }, take: 1 } },
-            },
+            student: { select: { id: true, grade: true, level: true } },
           },
         },
       },
@@ -71,21 +69,18 @@ export class AnnouncementsService {
     const ids = new Set<string>();
     for (const link of parent.children) {
       const s = link.student;
-      const en = s.enrollments[0];
-      if (!en) continue;
-      const assignments = await this.prisma.teacherAssignment.findMany({
-        where: { sectionId: en.sectionId, isActive: true },
-        include: { course: true },
+      const enrollment = await this.prisma.enrollment.findFirst({
+        where: { studentId: s.id, status: 'ACTIVE' },
+        include: { section: true },
+        orderBy: { enrolledAt: 'desc' },
       });
-      const g = (s.grade ?? '').trim();
-      const lv = (s.level ?? '').trim();
-      for (const a of assignments) {
-        const cg = (a.course.grade ?? '').trim();
-        const cl = (a.course.level ?? '').trim();
-        if (g && cg && cg !== g) continue;
-        if (lv && cl && cl !== lv) continue;
-        ids.add(a.id);
-      }
+      const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, s);
+      if (!visibleWhere) continue;
+      const rows = await this.prisma.teacherAssignment.findMany({
+        where: visibleWhere,
+        select: { id: true },
+      });
+      rows.forEach((r) => ids.add(r.id));
     }
     return [...ids];
   }
