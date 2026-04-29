@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../auth/redis.service';
 import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
+import { Prisma } from '@prisma/client';
 
 @Injectable()
 export class DashboardsService {
@@ -157,51 +158,243 @@ export class DashboardsService {
   }
 
   async getParentDashboard(userId: string, childId?: string) {
-    const cacheKey = `dashboard:parent:${userId}:${childId ?? 'all'}`;
+    // v2: anuncios del hijo según su sección (assignmentIds), no solo visibleAssignmentIdsForParent
+    const cacheKey = `dashboard:parent:v2:${userId}:${childId?.trim() || 'default'}`;
     const cached = await this.redis.getJson(cacheKey);
     if (cached) return cached;
 
     const parent = await this.prisma.parent.findUnique({ where: { userId } });
     if (!parent) throw new NotFoundException('Parent not found');
 
-    const childFilter = childId ? [childId] : (await this.prisma.studentParent.findMany({ where: { parentId: parent.id }, select: { studentId: true } })).map((s) => s.studentId);
+    let targetChildId = childId?.trim() || '';
+    if (!targetChildId) {
+      const firstLink = await this.prisma.studentParent.findFirst({
+        where: { parentId: parent.id },
+        select: { studentId: true },
+        orderBy: { studentId: 'asc' },
+      });
+      targetChildId = firstLink?.studentId ?? '';
+    }
 
-    const [pendingPayments, childrenData] = await Promise.all([
+    const emptyResponse = {
+      pendingPayments: 0,
+      child: null as null | Record<string, unknown>,
+      summary: { pendingTasks: 0, unreadComunicados: 0, upcomingDueTasks: 0 },
+      attendance: {
+        today: { status: null as string | null, label: '—', sessionCount: 0 },
+        week: { present: 0, total: 0, percentage: 0 },
+      },
+      recentComunicados: [] as Array<{ id: string; title: string; publishedAt: Date | string | null; isRead: boolean }>,
+      alerts: [] as Array<{ id: string; type: string; title: string; message: string; date: string }>,
+    };
+
+    if (!targetChildId) {
+      await this.redis.setJson(cacheKey, emptyResponse, this.CACHE_TTL);
+      return emptyResponse;
+    }
+
+    const link = await this.prisma.studentParent.findUnique({
+      where: { studentId_parentId: { studentId: targetChildId, parentId: parent.id } },
+      select: { studentId: true },
+    });
+    if (!link) throw new ForbiddenException('No access to this child');
+
+    const student = await this.prisma.student.findUnique({
+      where: { id: targetChildId },
+      include: { user: { select: { firstName: true, lastName: true } } },
+    });
+    if (!student) throw new NotFoundException('Student not found');
+
+    const enrollment = await this.prisma.enrollment.findFirst({
+      where: { studentId: targetChildId, status: 'ACTIVE' },
+      include: { section: true, academicYear: true },
+    });
+
+    const assignmentIds =
+      enrollment != null
+        ? (
+            await this.prisma.teacherAssignment.findMany({
+              where: { sectionId: enrollment.sectionId, isActive: true },
+              select: { id: true },
+            })
+          ).map((x) => x.id)
+        : [];
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const twoWeeksAhead = new Date(startOfToday);
+    twoWeeksAhead.setDate(twoWeeksAhead.getDate() + 14);
+
+    const y = startOfToday.getFullYear();
+    const m = startOfToday.getMonth();
+    const day = startOfToday.getDate();
+    const todayOnly = new Date(y, m, day);
+    const weekEnd = new Date(y, m, day);
+    const weekStart = new Date(y, m, day);
+    weekStart.setDate(weekStart.getDate() - 6);
+
+    const now = new Date();
+    // Comunicados: globales (sin curso) + los vinculados a las asignaturas del aula del hijo seleccionado
+    const annScope: Prisma.AnnouncementWhereInput =
+      assignmentIds.length > 0
+        ? { OR: [{ teacherAssignmentId: null }, { teacherAssignmentId: { in: assignmentIds } }] }
+        : { teacherAssignmentId: null };
+    const annBase: Prisma.AnnouncementWhereInput = {
+      AND: [
+        { OR: [{ publishedAt: null }, { publishedAt: { lte: now } }] },
+        { OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] },
+        { targetRoles: { has: 'PARENT' } },
+        annScope,
+      ],
+    };
+
+    const [
+      pendingPayments,
+      pendingTasks,
+      upcomingDueTasks,
+      todayRows,
+      weekRows,
+      unreadComunicados,
+      recentAnnouncements,
+      pendingJustifications,
+    ] = await Promise.all([
       this.prisma.payment.count({ where: { parentId: parent.id, status: 'PENDING' } }),
-      Promise.all(
-        childFilter.map(async (sid) => {
-          const student = await this.prisma.student.findUnique({
-            where: { id: sid },
-            include: { user: { select: { firstName: true, lastName: true } } },
-          });
-          const enrollment = await this.prisma.enrollment.findFirst({
-            where: { studentId: sid, status: 'ACTIVE' },
-          });
-          const parentAssignmentIds = enrollment
-            ? (
-                await this.prisma.teacherAssignment.findMany({
-                  where: { sectionId: enrollment.sectionId, isActive: true },
-                  select: { id: true },
-                })
-              ).map((a) => a.id)
-            : [];
-          const pendingTasks =
-            parentAssignmentIds.length === 0
-              ? 0
-              : await this.prisma.task.count({
-                  where: {
-                    teacherAssignmentId: { in: parentAssignmentIds },
-                    submissions: { none: { studentId: sid } },
-                    dueDate: { gte: new Date() },
-                  },
-                });
-          const absentCount = await this.prisma.attendance.count({ where: { studentId: sid, status: 'ABSENT' } });
-          return { student, pendingTasks, absentCount };
-        }),
-      ),
+      assignmentIds.length === 0
+        ? Promise.resolve(0)
+        : this.prisma.task.count({
+            where: {
+              teacherAssignmentId: { in: assignmentIds },
+              submissions: { none: { studentId: targetChildId } },
+              dueDate: { gte: startOfToday },
+            },
+          }),
+      assignmentIds.length === 0
+        ? Promise.resolve(0)
+        : this.prisma.task.count({
+            where: {
+              teacherAssignmentId: { in: assignmentIds },
+              submissions: { none: { studentId: targetChildId } },
+              dueDate: { gte: startOfToday, lte: twoWeeksAhead },
+            },
+          }),
+      this.prisma.attendance.findMany({
+        where: { studentId: targetChildId, date: todayOnly },
+        select: { status: true },
+      }),
+      this.prisma.attendance.findMany({
+        where: { studentId: targetChildId, date: { gte: weekStart, lte: weekEnd } },
+        select: { status: true },
+      }),
+      this.prisma.announcement.count({
+        where: {
+          AND: [
+            ...(annBase.AND as Prisma.AnnouncementWhereInput[]),
+            { reads: { none: { userId } } },
+          ],
+        },
+      }),
+      this.prisma.announcement.findMany({
+        where: annBase,
+        take: 5,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          title: true,
+          publishedAt: true,
+          reads: { where: { userId }, select: { readAt: true } },
+        },
+      }),
+      this.prisma.justification.count({
+        where: { studentId: targetChildId, status: 'PENDING' },
+      }),
     ]);
 
-    const data = { pendingPayments, children: childrenData };
+    let todayLabel = 'Sin registro hoy';
+    let todayStatus: string | null = null;
+    if (todayRows.length > 0) {
+      todayStatus = todayRows.some((r) => r.status === 'ABSENT')
+        ? 'ABSENT'
+        : todayRows.some((r) => r.status === 'LATE')
+          ? 'LATE'
+          : 'PRESENT';
+      if (todayStatus === 'ABSENT') todayLabel = 'Con ausencias';
+      else if (todayStatus === 'LATE') todayLabel = 'Con tardanza(s)';
+      else todayLabel = 'Presente';
+    }
+
+    const weekTotal = weekRows.length;
+    const weekAttended = weekRows.filter((r) => r.status !== 'ABSENT').length;
+    const weekPct = weekTotal ? Math.round((weekAttended / weekTotal) * 100) : 0;
+
+    const recentComunicados = recentAnnouncements.map((a) => ({
+      id: a.id,
+      title: a.title,
+      publishedAt: a.publishedAt,
+      isRead: a.reads.length > 0,
+    }));
+
+    const alerts: Array<{ id: string; type: string; title: string; message: string; date: string }> = [];
+    if (pendingPayments > 0) {
+      alerts.push({
+        id: 'payments',
+        type: 'pago',
+        title: 'Pagos pendientes',
+        message: `Tienes ${pendingPayments} pago(s) por atender.`,
+        date: '',
+      });
+    }
+    if (pendingJustifications > 0) {
+      alerts.push({
+        id: 'just',
+        type: 'justificacion',
+        title: 'Justificaciones en revisión',
+        message: `${pendingJustifications} justificación(es) pendiente(s) de respuesta.`,
+        date: '',
+      });
+    }
+    if (pendingTasks >= 5) {
+      alerts.push({
+        id: 'tasks-many',
+        type: 'tarea',
+        title: 'Tareas acumuladas',
+        message: `${pendingTasks} tareas sin entregar con fecha límite a partir de hoy.`,
+        date: '',
+      });
+    }
+
+    const childPayload = {
+      id: student.id,
+      name: `${student.user?.firstName ?? ''} ${student.user?.lastName ?? ''}`.trim(),
+      studentCode: student.studentCode,
+      section: enrollment?.section?.name ?? null,
+      grade: enrollment?.section?.grade ?? null,
+      academicYear: enrollment?.academicYear?.name ?? null,
+    };
+
+    const data = {
+      pendingPayments,
+      child: childPayload,
+      summary: {
+        pendingTasks,
+        unreadComunicados,
+        upcomingDueTasks,
+      },
+      attendance: {
+        today: {
+          status: todayStatus,
+          label: todayLabel,
+          sessionCount: todayRows.length,
+        },
+        week: {
+          present: weekAttended,
+          total: weekTotal,
+          percentage: weekPct,
+        },
+      },
+      recentComunicados,
+      alerts,
+    };
+
     await this.redis.setJson(cacheKey, data, this.CACHE_TTL);
     return data;
   }
