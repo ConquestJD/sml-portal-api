@@ -39,8 +39,8 @@ export class AnnouncementsController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Obtener comunicado por ID' })
-  findOne(@Param('id') id: string) {
-    return this.announcementsService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.announcementsService.findOne(id, user.sub);
   }
 
   @Post()
