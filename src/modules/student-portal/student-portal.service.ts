@@ -195,18 +195,36 @@ export class StudentPortalService {
     const student = await this.getStudentByUserId(userId);
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, teacherAssignmentId: true, deliveryType: true },
+      select: { id: true, teacherAssignmentId: true, deliveryType: true, maxSubmissions: true },
     });
     if (!task) throw new NotFoundException('Task not found');
     await this.assertAssignmentAccess(userId, task.teacherAssignmentId);
 
+    const maxSub = Math.max(1, Math.min(20, task.maxSubmissions ?? 1));
+
     const existing = await this.prisma.submission.findUnique({
       where: { taskId_studentId: { taskId, studentId: student.id } },
-      select: { id: true, status: true },
+      select: { id: true, status: true, submitCount: true, submittedAt: true },
     });
     if (existing?.status === 'GRADED') {
       throw new BadRequestException('Esta tarea ya fue calificada y no admite nuevas entregas.');
     }
+
+    const effectiveCount = !existing
+      ? 0
+      : existing.submitCount > 0
+        ? existing.submitCount
+        : existing.submittedAt
+          ? 1
+          : 0;
+
+    if (existing && effectiveCount >= maxSub) {
+      throw new BadRequestException(
+        `Has alcanzado el máximo de entregas permitidas (${maxSub}) para esta tarea.`,
+      );
+    }
+
+    const nextSubmitCount = effectiveCount + 1;
 
     const text = String(content ?? '').trim();
     const uploaded = (files ?? []).filter((f) => f?.buffer && f.buffer.length > 0 && (f.originalname ?? '').length > 0);
@@ -237,11 +255,13 @@ export class StudentPortalService {
         content: payloadContent,
         status: 'SUBMITTED',
         submittedAt: new Date(),
+        submitCount: 1,
       },
       update: {
         content: payloadContent,
         status: 'SUBMITTED',
         submittedAt: new Date(),
+        submitCount: nextSubmitCount,
       },
     });
 
