@@ -151,6 +151,12 @@ export class AnnouncementsService {
           author: { select: { firstName: true, lastName: true } },
           attachments: true,
           reads: { where: { userId }, select: { readAt: true } },
+          teacherAssignment: {
+            select: {
+              id: true,
+              course: { select: { name: true, grade: true, level: true } },
+            },
+          },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -173,6 +179,12 @@ export class AnnouncementsService {
         author: { select: { firstName: true, lastName: true, avatarUrl: true } },
         attachments: true,
         reads: { where: { userId }, select: { readAt: true } },
+        teacherAssignment: {
+          select: {
+            id: true,
+            course: { select: { name: true, grade: true, level: true } },
+          },
+        },
       },
     });
     if (!announcement) throw new NotFoundException('Announcement not found');
