@@ -3,10 +3,12 @@ import {
   Controller,
   Delete,
   Get,
+  HttpStatus,
   Param,
   Post,
   Put,
   Query,
+  Res,
   UploadedFile,
   UploadedFiles,
   UseInterceptors,
@@ -19,6 +21,7 @@ import {
   ApiConsumes,
   ApiQuery,
 } from '@nestjs/swagger';
+import { Response } from 'express';
 import { TeacherPortalService } from './teacher-portal.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
@@ -158,6 +161,64 @@ export class TeacherPortalController {
     @Body() body: { studentId: string; score: number; feedback?: string },
   ) {
     return this.service.gradeStudentSubmission(user.sub, courseId, taskId, body);
+  }
+
+  @Get('courses/:courseId/tasks/:taskId/submissions/:submissionId/attachments/:fileId/download')
+  @ApiOperation({ summary: 'Descargar archivo de una entrega de estudiante' })
+  async downloadSubmissionAttachmentFromAnchoredPath(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Param('submissionId') submissionId: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const url = await this.service.downloadSubmissionAttachmentForTeacher(
+      user.sub,
+      courseId,
+      taskId,
+      submissionId,
+      fileId,
+    );
+    return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
+  }
+
+  @Get('courses/:courseId/tasks/:taskId/submissions/:submissionId/files/:fileId/download')
+  @ApiOperation({ summary: 'Descargar archivo de entrega (alias files)' })
+  async downloadSubmissionFileSynonym(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Param('submissionId') submissionId: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const url = await this.service.downloadSubmissionAttachmentForTeacher(
+      user.sub,
+      courseId,
+      taskId,
+      submissionId,
+      fileId,
+    );
+    return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
+  }
+
+  @Get('courses/:courseId/tasks/:taskId/submission-attachments/:fileId/download')
+  @ApiOperation({ summary: 'Descargar archivo de entrega (solo taskId + fileId)' })
+  async downloadSubmissionAttachmentByTask(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const url = await this.service.downloadSubmissionAttachmentForTeacherByTaskFile(
+      user.sub,
+      courseId,
+      taskId,
+      fileId,
+    );
+    return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
   }
 
   // ── ATTENDANCE ─────────────────────────────────────────────────────────────

@@ -419,6 +419,67 @@ export class TeacherPortalService {
     });
   }
 
+  /**
+   * Presigned URL para que el docente descargue un adjunto de entrega
+   * (misma lógica que el portal del estudiante).
+   */
+  async downloadSubmissionAttachmentForTeacher(
+    userId: string,
+    assignmentId: string,
+    taskId: string,
+    submissionId: string,
+    fileId: string,
+  ): Promise<string> {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, teacherAssignmentId: assignmentId },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+
+    const file = await this.prisma.fileObject.findFirst({
+      where: {
+        id: fileId,
+        submissionId,
+        submission: {
+          taskId,
+          task: { teacherAssignmentId: assignmentId },
+        },
+      },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    return this.r2.getPresignedUrl(file.bucketKey);
+  }
+
+  /** Variante sin submissionId en la URL: el archivo debe pertenecer a una entrega de esta tarea. */
+  async downloadSubmissionAttachmentForTeacherByTaskFile(
+    userId: string,
+    assignmentId: string,
+    taskId: string,
+    fileId: string,
+  ): Promise<string> {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, teacherAssignmentId: assignmentId },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+
+    const file = await this.prisma.fileObject.findFirst({
+      where: {
+        id: fileId,
+        submission: {
+          taskId,
+          task: { teacherAssignmentId: assignmentId },
+        },
+      },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    return this.r2.getPresignedUrl(file.bucketKey);
+  }
+
   // ── ATTENDANCE ────────────────────────────────────────────────────────────
 
   async getAttendance(userId: string, assignmentId: string, date?: string) {
