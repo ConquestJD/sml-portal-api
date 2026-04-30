@@ -105,19 +105,45 @@ export class DashboardsService {
     const teacher = await this.prisma.teacher.findUnique({ where: { userId } });
     if (!teacher) throw new NotFoundException('Teacher not found');
 
-    const [activeCourses, pendingGradings, todayAttendance, recentAnnouncements] = await Promise.all([
-      this.prisma.teacherAssignment.count({ where: { teacherId: teacher.id, isActive: true } }),
-      this.prisma.submission.count({ where: { task: { teacherId: teacher.id }, status: 'SUBMITTED' } }),
-      this.prisma.attendance.count({ where: { teacherId: teacher.id, date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } } }),
-      this.prisma.announcement.findMany({
-        where: { targetRoles: { has: 'TEACHER' } },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      }),
-    ]);
+    const now = new Date();
+
+    const [activeCourses, pendingToGrade, todayAttendance, recentAnnouncements, unreadComunicados] =
+      await Promise.all([
+        this.prisma.teacherAssignment.count({ where: { teacherId: teacher.id, isActive: true } }),
+        this.prisma.submission.count({
+          where: {
+            task: { teacherId: teacher.id },
+            status: { in: ['SUBMITTED', 'LATE'] },
+          },
+        }),
+        this.prisma.attendance.count({
+          where: { teacherId: teacher.id, date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
+        }),
+        this.prisma.announcement.findMany({
+          where: { targetRoles: { has: 'TEACHER' } },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        }),
+        this.prisma.announcement.count({
+          where: {
+            AND: [
+              { OR: [{ publishedAt: null }, { publishedAt: { lte: now } }] },
+              { OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] },
+              { OR: [{ targetRoles: { has: 'TEACHER' } }, { authorId: userId }] },
+              { reads: { none: { userId } } },
+            ],
+          },
+        }),
+      ]);
 
     const data = {
-      summary: { activeCourses, pendingGradings, todayAttendance },
+      summary: {
+        totalCourses: activeCourses,
+        totalStudents: 0,
+        pendingGrading: pendingToGrade,
+        attendancePending: todayAttendance,
+        unreadComunicados,
+      },
       recentAnnouncements,
     };
 
