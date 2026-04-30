@@ -134,6 +134,12 @@ export class AnnouncementsService {
       });
     }
 
+    if (read === 'true') {
+      andParts.push({ reads: { some: { userId } } });
+    } else if (read === 'false') {
+      andParts.push({ reads: { none: { userId } } });
+    }
+
     const where: Prisma.AnnouncementWhereInput = { AND: andParts };
 
     const [announcements, total] = await Promise.all([
@@ -157,9 +163,7 @@ export class AnnouncementsService {
       readAt: a.reads[0]?.readAt ?? null,
     }));
 
-    const filtered = read !== undefined ? data.filter((a) => a.isRead === (read === 'true')) : data;
-
-    return { success: true, data: filtered, meta: buildPaginationMeta(total, Number(page), Number(pageSize)) };
+    return { success: true, data, meta: buildPaginationMeta(total, Number(page), Number(pageSize)) };
   }
 
   async findOne(id: string, userId: string) {
