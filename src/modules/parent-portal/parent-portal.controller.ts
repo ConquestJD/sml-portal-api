@@ -57,6 +57,19 @@ export class ParentPortalController {
     return this.service.getChildCourseUnits(user.sub, childId, courseId);
   }
 
+  @Get('children/:childId/courses/:courseId/materials/:fileId/download')
+  @ApiOperation({ summary: 'Descargar archivo de material del curso del hijo' })
+  async downloadChildCourseMaterial(
+    @CurrentUser() user: JwtPayload,
+    @Param('childId') childId: string,
+    @Param('courseId') courseId: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const url = await this.service.downloadChildCourseMaterial(user.sub, childId, courseId, fileId);
+    return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
+  }
+
   @Get('children/:childId/courses/:courseId/tasks')
   @ApiOperation({ summary: 'Tareas del curso de mi hijo' })
   getChildCourseTasks(@CurrentUser() user: JwtPayload, @Param('childId') childId: string, @Param('courseId') courseId: string) {

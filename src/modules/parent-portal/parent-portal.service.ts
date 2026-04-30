@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
 import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
+import { buildPortalCourseUnitsView } from '../student-portal/portal-course-units.builder';
 
 @Injectable()
 export class ParentPortalService {
@@ -122,7 +123,44 @@ export class ParentPortalService {
       where: { id: assignmentId },
       include: { course: { include: { units: { orderBy: { order: 'asc' } } } } },
     });
-    return assignment?.course.units ?? [];
+    if (!assignment) return [];
+
+    const materials = await this.prisma.material.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      include: { files: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return buildPortalCourseUnitsView(assignment.course.units, materials, assignmentId);
+  }
+
+  async downloadChildCourseMaterial(
+    userId: string,
+    childId: string,
+    assignmentId: string,
+    fileId: string,
+  ): Promise<string> {
+    const parent = await this.getParentByUserId(userId);
+    await this.validateChildAccess(parent.id, childId);
+
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) throw new ForbiddenException('Not enrolled');
+
+    const ok = await this.prisma.teacherAssignment.findFirst({
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
+      select: { id: true },
+    });
+    if (!ok) throw new NotFoundException('Course not found');
+
+    const file = await this.prisma.fileObject.findFirst({
+      where: {
+        id: fileId,
+        materialId: { not: null },
+        material: { teacherAssignmentId: assignmentId },
+      },
+    });
+    if (!file) throw new NotFoundException('Material file not found');
+    return this.r2.getPresignedUrl(file.bucketKey);
   }
 
   async getChildCourseTasks(userId: string, childId: string, assignmentId: string) {
