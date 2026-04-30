@@ -150,9 +150,19 @@ export class TeacherPortalService {
         unit: true,
         _count: { select: { submissions: true } },
       },
-      orderBy: { dueDate: 'asc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
-    return list.map((t) => this.mapTaskForApi(t));
+    const ids = list.map((t) => t.id);
+    let gradedByTask = new Map<string, number>();
+    if (ids.length) {
+      const grouped = await this.prisma.submission.groupBy({
+        by: ['taskId'],
+        where: { taskId: { in: ids }, status: 'GRADED' },
+        _count: { _all: true },
+      });
+      gradedByTask = new Map(grouped.map((g) => [g.taskId, g._count._all]));
+    }
+    return list.map((t) => this.mapTaskForApi(t, { gradedCountOverride: gradedByTask.get(t.id) ?? 0 }));
   }
 
   async getTask(userId: string, assignmentId: string, taskId: string) {
@@ -608,6 +618,48 @@ export class TeacherPortalService {
     return { message: 'Material deleted' };
   }
 
+  async addMaterialFiles(
+    userId: string,
+    assignmentId: string,
+    materialId: string,
+    files?: Express.Multer.File[],
+  ) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const material = await this.prisma.material.findFirst({
+      where: { id: materialId, teacherAssignmentId: assignmentId },
+    });
+    if (!material) throw new NotFoundException('Material not found');
+
+    const toUpload = (files ?? []).filter((f) => f?.buffer?.length && (f.originalname ?? '').length);
+    if (toUpload.length) {
+      await this.filesService.uploadMany(toUpload, `materials/${material.id}`, userId, 'material', material.id);
+    }
+
+    return this.prisma.material.findUnique({
+      where: { id: materialId },
+      include: { files: true, unit: true },
+    });
+  }
+
+  async deleteMaterialFile(userId: string, assignmentId: string, materialId: string, fileId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const file = await this.prisma.fileObject.findFirst({
+      where: {
+        id: fileId,
+        materialId,
+        material: { teacherAssignmentId: assignmentId },
+      },
+    });
+    if (!file) throw new NotFoundException('File not found');
+
+    await this.filesService.delete(fileId, userId);
+    return { message: 'File deleted' };
+  }
+
   // ── COMUNICADOS (curso) ────────────────────────────────────────────────────
 
   async getCourseAnnouncements(userId: string, assignmentId: string) {
@@ -750,12 +802,45 @@ export class TeacherPortalService {
     return Math.max(1, Math.min(20, Math.floor(n)));
   }
 
-  /** Expone `deliveryType` en slugs del front (`archivo` | `texto` | `ambos` | `clase`). */
-  private mapTaskForApi<T extends Record<string, unknown>>(task: T) {
+  /**
+   * Expone `deliveryType` en slugs del front (`archivo` | `texto` | `ambos` | `clase`).
+   * Añade `submissionsCount`, `submitted`, `gradedCount` y `pending` que el portal Angular espera
+   * (antes solo existía `_count.submissions`, que el cliente no lee).
+   */
+  private mapTaskForApi<T extends Record<string, unknown>>(
+    task: T,
+    opts?: { gradedCountOverride?: number },
+  ) {
     const dt = (task.deliveryType as TaskDeliveryType | undefined) ?? 'ARCHIVO';
+    const rawCount = task._count as { submissions?: number } | undefined;
+    const subs = task.submissions as Array<{ status?: string }> | undefined;
+    const totalSubs =
+      typeof rawCount?.submissions === 'number'
+        ? rawCount.submissions
+        : Array.isArray(subs)
+          ? subs.length
+          : 0;
+
+    let gradedCount: number;
+    if (opts?.gradedCountOverride !== undefined) {
+      gradedCount = opts.gradedCountOverride;
+    } else if (Array.isArray(subs)) {
+      gradedCount = subs.filter((s) => s.status === 'GRADED').length;
+    } else {
+      gradedCount = 0;
+    }
+
+    const pending = Math.max(0, totalSubs - gradedCount);
+
+    const { _count, submissions, ...rest } = task as Record<string, unknown>;
+
     return {
-      ...task,
+      ...rest,
       deliveryType: this.deliveryTypeToApi(dt),
+      submissionsCount: totalSubs,
+      submitted: totalSubs,
+      gradedCount,
+      pending,
     };
   }
 }

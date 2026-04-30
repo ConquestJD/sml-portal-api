@@ -298,6 +298,30 @@ export class TeacherPortalController {
     return this.service.updateMaterial(user.sub, courseId, materialId, body);
   }
 
+  @Post('courses/:courseId/materials/:materialId/files')
+  @UseInterceptors(FilesInterceptor('files', 10, MULTER_OPTS))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Añadir archivos a un material existente' })
+  addMaterialFiles(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('materialId') materialId: string,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.service.addMaterialFiles(user.sub, courseId, materialId, files);
+  }
+
+  @Delete('courses/:courseId/materials/:materialId/files/:fileId')
+  @ApiOperation({ summary: 'Eliminar un archivo de un material' })
+  deleteMaterialFile(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('materialId') materialId: string,
+    @Param('fileId') fileId: string,
+  ) {
+    return this.service.deleteMaterialFile(user.sub, courseId, materialId, fileId);
+  }
+
   @Delete('courses/:courseId/materials/:materialId')
   @ApiOperation({ summary: 'Eliminar material' })
   deleteMaterial(

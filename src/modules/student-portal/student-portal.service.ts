@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
 import { buildStudentVisibleAssignmentsWhere } from './student-course-access.helper';
+import { buildPortalCourseUnitsView } from './portal-course-units.builder';
 
 @Injectable()
 export class StudentPortalService {
@@ -84,7 +85,14 @@ export class StudentPortalService {
       include: { course: { include: { units: { orderBy: { order: 'asc' } } } } },
     });
     if (!assignment) throw new NotFoundException('Course not found');
-    return assignment.course.units;
+
+    const materials = await this.prisma.material.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      include: { files: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return buildPortalCourseUnitsView(assignment.course.units, materials, assignmentId);
   }
 
   async getCourseTasks(userId: string, assignmentId: string) {
@@ -109,14 +117,18 @@ export class StudentPortalService {
     });
   }
 
-  async downloadCourseMaterial(userId: string, assignmentId: string, unitId: string): Promise<string> {
+  /** `fileId` = id de `FileObject` ligado al material (el listado de unidades expone ese id). */
+  async downloadCourseMaterial(userId: string, assignmentId: string, fileId: string): Promise<string> {
     await this.assertAssignmentAccess(userId, assignmentId);
-    const material = await this.prisma.material.findFirst({
-      where: { teacherAssignmentId: assignmentId, unitId },
-      include: { files: true },
+    const file = await this.prisma.fileObject.findFirst({
+      where: {
+        id: fileId,
+        materialId: { not: null },
+        material: { teacherAssignmentId: assignmentId },
+      },
     });
-    if (!material || !material.files.length) throw new NotFoundException('Material not found');
-    return this.r2.getPresignedUrl(material.files[0].bucketKey);
+    if (!file) throw new NotFoundException('Material file not found');
+    return this.r2.getPresignedUrl(file.bucketKey);
   }
 
   // ── TASKS ─────────────────────────────────────────────────────────────────

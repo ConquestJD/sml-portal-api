@@ -61,15 +61,15 @@ export class StudentPortalController {
     return this.service.getCourseGrades(user.sub, courseId);
   }
 
-  @Get('courses/:courseId/materials/:unitId/download')
-  @ApiOperation({ summary: 'Descargar material del curso' })
+  @Get('courses/:courseId/materials/:fileId/download')
+  @ApiOperation({ summary: 'Descargar archivo de material del curso (id del archivo)' })
   async downloadCourseMaterial(
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
-    @Param('unitId') unitId: string,
+    @Param('fileId') fileId: string,
     @Res() res: Response,
   ) {
-    const url = await this.service.downloadCourseMaterial(user.sub, courseId, unitId);
+    const url = await this.service.downloadCourseMaterial(user.sub, courseId, fileId);
     return res.redirect(HttpStatus.TEMPORARY_REDIRECT, url);
   }
 
