@@ -127,10 +127,53 @@ export class TeacherPortalService {
         user: {
           select: { firstName: true, lastName: true, email: true, avatarUrl: true },
         },
+        parentLinks: {
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+          include: {
+            parent: {
+             include: {
+                user: {
+                  select: { firstName: true, lastName: true, email: true, phone: true },
+                },
+              },
+            },
+          },
+        },
       },
     });
     if (!student) throw new NotFoundException('Student not in this course');
-    return student;
+
+    const attendanceRows = await this.prisma.attendance.findMany({
+      where: { teacherAssignmentId: assignmentId, studentId: student.id },
+    });
+
+    let present = 0;
+    let absent = 0;
+    let late = 0;
+    let justified = 0;
+    for (const r of attendanceRows) {
+      if (r.status === 'PRESENT') present++;
+      else if (r.status === 'ABSENT') absent++;
+      else if (r.status === 'LATE') late++;
+      else if (r.status === 'JUSTIFIED') justified++;
+    }
+    const totalSessions = attendanceRows.length;
+    /** Días registrados en los que el alumno asistió (presente, tarde o justificado). */
+    const attended = present + late + justified;
+    const percentage =
+      totalSessions > 0 ? Math.round((attended / totalSessions) * 1000) / 10 : null;
+
+    return {
+      ...student,
+      attendanceSummary: {
+        totalSessions,
+        present,
+        absent,
+        late,
+        justified,
+        percentage,
+      },
+    };
   }
 
   // ── TASKS ─────────────────────────────────────────────────────────────────
