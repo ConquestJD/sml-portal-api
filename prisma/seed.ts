@@ -113,7 +113,11 @@ async function main() {
       roleId: adminRole.id,
       status: 'ACTIVE',
     },
-    update: {},
+    update: {
+      passwordHash: adminPasswordHash,
+      status: 'ACTIVE',
+      roleId: adminRole.id,
+    },
   });
 
   // Create sample academic year
@@ -165,7 +169,11 @@ async function main() {
       roleId: roles['TEACHER'].id,
       status: 'ACTIVE',
     },
-    update: {},
+    update: {
+      passwordHash: teacherHash,
+      status: 'ACTIVE',
+      roleId: roles['TEACHER'].id,
+    },
   });
 
   const teacher = await prisma.teacher.upsert({
@@ -201,7 +209,11 @@ async function main() {
       roleId: roles['STUDENT'].id,
       status: 'ACTIVE',
     },
-    update: {},
+    update: {
+      passwordHash: studentHash,
+      status: 'ACTIVE',
+      roleId: roles['STUDENT'].id,
+    },
   });
 
   const student = await prisma.student.upsert({
@@ -230,7 +242,11 @@ async function main() {
       roleId: roles['PARENT'].id,
       status: 'ACTIVE',
     },
-    update: {},
+    update: {
+      passwordHash: parentHash,
+      status: 'ACTIVE',
+      roleId: roles['PARENT'].id,
+    },
   });
 
   const parent = await prisma.parent.upsert({
