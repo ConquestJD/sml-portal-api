@@ -14,8 +14,14 @@ import {
   buildPaginationMeta,
   paginationToSkipTake,
 } from '../../common/dtos/pagination.dto';
-import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
+import { Prisma } from '@prisma/client';
+import { normalizeEmail } from '../../common/utils/username.util';
 import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
+import {
+  formatStudentAccessCode,
+  nextSequenceFromCodes,
+  studentCodePrefix,
+} from '../../common/utils/student-code.util';
 
 @Injectable()
 export class StudentsService {
@@ -34,14 +40,20 @@ export class StudentsService {
     if (grade) where.grade = { contains: grade, mode: 'insensitive' };
     if (level) where.level = { contains: level, mode: 'insensitive' };
     if (search) {
-      where.user = {
-        OR: [
-          { username: { contains: search, mode: 'insensitive' } },
-          { firstName: { contains: search, mode: 'insensitive' } },
-          { lastName: { contains: search, mode: 'insensitive' } },
-          { email: { contains: search, mode: 'insensitive' } },
-        ],
-      };
+      where.OR = [
+        { studentCode: { contains: search, mode: 'insensitive' } },
+        { dni: { contains: search, mode: 'insensitive' } },
+        {
+          user: {
+            OR: [
+              { username: { contains: search, mode: 'insensitive' } },
+              { firstName: { contains: search, mode: 'insensitive' } },
+              { lastName: { contains: search, mode: 'insensitive' } },
+              { email: { contains: search, mode: 'insensitive' } },
+            ],
+          },
+        },
+      ];
     }
     // section filter still supported via enrollments for backward compatibility
     if (section) {
@@ -76,66 +88,120 @@ export class StudentsService {
   }
 
   async create(dto: CreateStudentDto) {
-    const username = normalizeUsername(dto.username)!;
     const email = normalizeEmail(dto.email);
-
-    await assertUsernameAndEmailAvailable(this.prisma, username, email);
+    if (email) {
+      const taken = await this.prisma.user.findUnique({ where: { email } });
+      if (taken) throw new ConflictException('Email already registered');
+    }
 
     const studentRole = await this.prisma.role.findUnique({ where: { name: 'STUDENT' } });
     if (!studentRole) throw new BadRequestException('STUDENT role not configured');
 
     const passwordHash = await hashPassword(dto.password);
-    const studentCode = dto.studentCode || `STU-${Date.now()}`;
+    const year = new Date().getFullYear();
+    const maxAttempts = 5;
 
-    const existingCode = await this.prisma.student.findUnique({ where: { studentCode } });
-    if (existingCode) throw new ConflictException('Student code already exists');
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const studentCode = await this.allocateStudentAccessCode(year);
+      try {
+        await assertUsernameAndEmailAvailable(this.prisma, studentCode, email);
 
-    await this.prisma.user.create({
-      data: {
-        username,
-        email,
-        passwordHash,
-        firstName: dto.firstName,
-        lastName: dto.lastName,
-        phone: dto.phone,
-        roleId: studentRole.id,
-        student: {
-          create: {
-            studentCode,
-            dni: dto.dni,
-            grade: dto.grade,
-            level: dto.level,
-            birthDate: dto.birthDate ? new Date(dto.birthDate) : undefined,
-            gender: dto.gender,
-            address: dto.address,
-            bloodType: dto.bloodType,
-            medicalNotes: dto.medicalNotes,
+        await this.prisma.user.create({
+          data: {
+            username: studentCode,
+            email,
+            passwordHash,
+            firstName: dto.firstName,
+            lastName: dto.lastName,
+            phone: dto.phone,
+            roleId: studentRole.id,
+            student: {
+              create: {
+                studentCode,
+                dni: dto.dni,
+                grade: dto.grade,
+                level: dto.level,
+                birthDate: dto.birthDate ? new Date(dto.birthDate) : undefined,
+                gender: dto.gender,
+                address: dto.address,
+                bloodType: dto.bloodType,
+                medicalNotes: dto.medicalNotes,
+              },
+            },
           },
-        },
-      },
-    });
+        });
 
-    const student = await this.prisma.student.findUnique({
-      where: { studentCode },
-      include: {
-        user: {
-          select: {
-            id: true,
-            username: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-            phone: true,
-            status: true,
-            avatarUrl: true,
+        return this.prisma.student.findUnique({
+          where: { studentCode },
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                status: true,
+                avatarUrl: true,
+              },
+            },
+            enrollments: { include: { section: true, academicYear: true } },
+            parentLinks: true,
           },
-        },
-        enrollments: { include: { section: true, academicYear: true } },
-        parentLinks: true,
-      },
-    });
+        });
+      } catch (err) {
+        if (this.isRetryableCodeConflict(err) && attempt < maxAttempts - 1) continue;
+        this.rethrowUniqueConflict(err);
+        throw err;
+      }
+    }
 
-    return student;
+    throw new ConflictException('No se pudo asignar un código de alumno. Intenta de nuevo.');
+  }
+
+  /** Siguiente código `sYYYYNNN` según el correlativo numérico más alto del año. */
+  private async allocateStudentAccessCode(year: number): Promise<string> {
+    const prefix = studentCodePrefix(year);
+    const [students, users] = await Promise.all([
+      this.prisma.student.findMany({
+        where: { studentCode: { startsWith: prefix, mode: 'insensitive' } },
+        select: { studentCode: true },
+      }),
+      this.prisma.user.findMany({
+        where: { username: { startsWith: prefix, mode: 'insensitive' } },
+        select: { username: true },
+      }),
+    ]);
+    const sequence = nextSequenceFromCodes(
+      [...students.map((s) => s.studentCode), ...users.map((u) => u.username)],
+      prefix,
+    );
+    return formatStudentAccessCode(year, sequence);
+  }
+
+  private isRetryableCodeConflict(err: unknown): boolean {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      const target = this.uniqueTarget(err);
+      return target.includes('username') || target.includes('studentcode') || target.includes('student_code');
+    }
+    if (err instanceof ConflictException) {
+      const msg = err.message.toLowerCase();
+      return msg.includes('username') || msg.includes('código') || msg.includes('code');
+    }
+    return false;
+  }
+
+  private rethrowUniqueConflict(err: unknown): void {
+    if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return;
+    const target = this.uniqueTarget(err);
+    if (target.includes('dni')) throw new ConflictException('DNI already registered');
+    if (target.includes('email')) throw new ConflictException('Email already registered');
+  }
+
+  private uniqueTarget(err: Prisma.PrismaClientKnownRequestError): string {
+    const target = err.meta?.target;
+    return (Array.isArray(target) ? target.join(',') : String(target ?? '')).toLowerCase();
   }
 
   async findOne(id: string) {

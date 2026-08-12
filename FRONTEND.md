@@ -475,7 +475,11 @@ GET /students?grade=1ro Secundaria&section=A&status=ACTIVE&search=ana&page=1&pag
 
 ### POST `/students`
 
-Crea usuario + perfil de estudiante en una sola llamada:
+Crea usuario + perfil de estudiante en una sola llamada.
+
+El **usuario de acceso** y el **código de alumno** los genera el backend (no se usa el DNI):
+`s` + año + correlativo de 3 dígitos, p. ej. `s2026001`, `s2026002`.
+Los campos `username` y `studentCode` del body se ignoran si vienen.
 
 ```json
 {
@@ -484,14 +488,16 @@ Crea usuario + perfil de estudiante en una sola llamada:
   "firstName": "Ana",
   "lastName": "García",
   "phone": "+51999000111",
-  "studentCode": "2025-001",
+  "dni": "74123456",
+  "grade": "1ro Primaria",
+  "level": "Primaria",
   "birthDate": "2010-05-15",
   "gender": "F",
-  "address": "Av. Lima 123",
-  "bloodType": "O+",
-  "medicalNotes": "Alérgica a la penicilina"
+  "address": "Av. Lima 123"
 }
 ```
+
+Respuesta: perfil de estudiante con `studentCode` (p. ej. `s2026001`) y `user.username` igual a ese código.
 
 ### GET `/students/:id`
 

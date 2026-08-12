@@ -5,10 +5,15 @@ import { StudentStatus } from '@prisma/client';
 import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
 
 export class CreateStudentDto {
-  @ApiProperty({ example: 'ana.garcia', description: 'Username único (3-30, [a-z0-9._-])' })
-  @Transform(({ value }) => normalizeUsername(value) ?? value)
+  @ApiPropertyOptional({
+    example: 's2026001',
+    description:
+      'Opcional e ignorado en el alta: el backend genera el usuario y el código como s + año + correlativo (s2026001).',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizeUsername(value))
   @IsUsername()
-  username!: string;
+  username?: string;
 
   @ApiPropertyOptional({ example: 'ana.garcia@colegio.edu.pe' })
   @IsOptional()
@@ -34,7 +39,10 @@ export class CreateStudentDto {
   @IsString()
   phone?: string;
 
-  @ApiPropertyOptional({ example: '2025-001' })
+  @ApiPropertyOptional({
+    example: 's2026001',
+    description: 'Opcional e ignorado en el alta: se genera igual que el username (sYYYYNNN).',
+  })
   @IsOptional()
   @IsString()
   studentCode?: string;
