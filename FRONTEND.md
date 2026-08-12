@@ -477,14 +477,14 @@ GET /students?grade=1ro Secundaria&section=A&status=ACTIVE&search=ana&page=1&pag
 
 Crea usuario + perfil de estudiante en una sola llamada.
 
-El **usuario de acceso** y el **código de alumno** los genera el backend (no se usa el DNI):
-`s` + año + correlativo de 3 dígitos, p. ej. `s2026001`, `s2026002`.
-Los campos `username` y `studentCode` del body se ignoran si vienen.
+El **usuario de acceso** lo genera el backend: `s` + año + correlativo (p. ej. `s2026001`).
+La **contraseña inicial** es el DNI del alumno (solo dígitos). El campo `password` del body se ignora.
+
+`username` y `studentCode` del body también se ignoran.
 
 ```json
 {
   "email": "ana.garcia@colegio.edu.pe",
-  "password": "Student123!",
   "firstName": "Ana",
   "lastName": "García",
   "phone": "+51999000111",
@@ -497,7 +497,7 @@ Los campos `username` y `studentCode` del body se ignoran si vienen.
 }
 ```
 
-Respuesta: perfil de estudiante con `studentCode` (p. ej. `s2026001`) y `user.username` igual a ese código.
+Respuesta: perfil de estudiante con `studentCode` (p. ej. `s2026001`) y `user.username` igual a ese código. El alumno inicia sesión con ese usuario y su DNI como contraseña.
 
 ### GET `/students/:id`
 

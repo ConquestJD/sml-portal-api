@@ -94,10 +94,15 @@ export class StudentsService {
       if (taken) throw new ConflictException('Email already registered');
     }
 
+    const dni = (dto.dni || '').replace(/\D/g, '');
+    if (dni.length < 8) {
+      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
+    }
+
     const studentRole = await this.prisma.role.findUnique({ where: { name: 'STUDENT' } });
     if (!studentRole) throw new BadRequestException('STUDENT role not configured');
 
-    const passwordHash = await hashPassword(dto.password);
+    const passwordHash = await hashPassword(dni);
     const year = new Date().getFullYear();
     const maxAttempts = 5;
 
@@ -118,7 +123,7 @@ export class StudentsService {
             student: {
               create: {
                 studentCode,
-                dni: dto.dni,
+                dni,
                 grade: dto.grade,
                 level: dto.level,
                 birthDate: dto.birthDate ? new Date(dto.birthDate) : undefined,

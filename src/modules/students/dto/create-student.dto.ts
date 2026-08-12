@@ -21,10 +21,12 @@ export class CreateStudentDto {
   @IsEmail()
   email?: string;
 
-  @ApiProperty({ minLength: 8 })
+  @ApiPropertyOptional({
+    description: 'Opcional e ignorado en el alta: la contraseña es el DNI del alumno (solo dígitos).',
+  })
+  @IsOptional()
   @IsString()
-  @MinLength(8)
-  password!: string;
+  password?: string;
 
   @ApiProperty({ example: 'Ana' })
   @IsString()
@@ -47,10 +49,11 @@ export class CreateStudentDto {
   @IsString()
   studentCode?: string;
 
-  @ApiPropertyOptional({ example: '74123456' })
-  @IsOptional()
+  @ApiProperty({ example: '74123456', description: 'DNI del alumno. Obligatorio: también es la contraseña inicial (solo dígitos).' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '') : value))
   @IsString()
-  dni?: string;
+  @MinLength(8, { message: 'dni must have at least 8 digits' })
+  dni!: string;
 
   @ApiPropertyOptional({ example: '2010-05-15' })
   @IsOptional()
