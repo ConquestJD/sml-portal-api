@@ -3,8 +3,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { hashPassword } from '../../common/utils/password.util';
 import { CreateTeacherDto, QueryTeachersDto } from './dto/create-teacher.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
-import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
-import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
+import { normalizeEmail } from '../../common/utils/username.util';
+import { allocateUsernameFromEmail, assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class TeachersService {
@@ -45,19 +45,27 @@ export class TeachersService {
   }
 
   async create(dto: CreateTeacherDto) {
-    const username = normalizeUsername(dto.username)!;
     const email = normalizeEmail(dto.email);
+    if (!email) {
+      throw new BadRequestException('El correo es obligatorio: es el usuario de acceso al portal.');
+    }
 
-    await assertUsernameAndEmailAvailable(this.prisma, username, email);
+    const dni = (dto.dni || '').replace(/\D/g, '');
+    if (dni.length < 8) {
+      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
+    }
 
     const teacherRole = await this.prisma.role.findUnique({ where: { name: 'TEACHER' } });
     if (!teacherRole) throw new BadRequestException('TEACHER role not configured');
+
+    const username = await allocateUsernameFromEmail(this.prisma, email);
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
     const teacherCode = dto.teacherCode || `TCH-${Date.now()}`;
     const existingCode = await this.prisma.teacher.findUnique({ where: { teacherCode } });
     if (existingCode) throw new ConflictException('Teacher code already exists');
 
-    const passwordHash = await hashPassword(dto.password);
+    const passwordHash = await hashPassword(dni);
     await this.prisma.user.create({
       data: {
         username,
@@ -117,13 +125,21 @@ export class TeachersService {
       },
     });
 
-    if (dto.firstName || dto.lastName || dto.phone !== undefined) {
+    if (dto.firstName || dto.lastName || dto.phone !== undefined || dto.email) {
+      const email = dto.email ? normalizeEmail(dto.email) : undefined;
+      if (email) {
+        const taken = await this.prisma.user.findFirst({
+          where: { email, NOT: { id: teacher.userId } },
+        });
+        if (taken) throw new ConflictException('Email already registered');
+      }
       await this.prisma.user.update({
         where: { id: teacher.userId },
         data: {
           ...(dto.firstName && { firstName: dto.firstName }),
           ...(dto.lastName && { lastName: dto.lastName }),
           ...(dto.phone !== undefined && { phone: dto.phone }),
+          ...(email && { email }),
         },
       });
     }

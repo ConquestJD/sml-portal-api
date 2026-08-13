@@ -1,10 +1,10 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { hashPassword } from '../../common/utils/password.util';
 import { CreateParentDto, QueryParentsDto } from './dto/create-parent.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
-import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
-import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
+import { normalizeEmail } from '../../common/utils/username.util';
+import { allocateUsernameFromEmail, assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class ParentsService {
@@ -44,15 +44,23 @@ export class ParentsService {
   }
 
   async create(dto: CreateParentDto) {
-    const username = normalizeUsername(dto.username)!;
     const email = normalizeEmail(dto.email);
+    if (!email) {
+      throw new BadRequestException('El correo es obligatorio: es el usuario de acceso al portal.');
+    }
 
-    await assertUsernameAndEmailAvailable(this.prisma, username, email);
+    const dni = (dto.dni || '').replace(/\D/g, '');
+    if (dni.length < 8) {
+      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
+    }
 
     const parentRole = await this.prisma.role.findUnique({ where: { name: 'PARENT' } });
     if (!parentRole) throw new BadRequestException('PARENT role not configured');
 
-    const passwordHash = await hashPassword(dto.password);
+    const username = await allocateUsernameFromEmail(this.prisma, email);
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
+
+    const passwordHash = await hashPassword(dni);
     const created = await this.prisma.user.create({
       data: {
         username,
@@ -126,13 +134,21 @@ export class ParentsService {
       },
     });
 
-    if (dto.firstName || dto.lastName || dto.phone !== undefined) {
+    if (dto.firstName || dto.lastName || dto.phone !== undefined || dto.email) {
+      const email = dto.email ? normalizeEmail(dto.email) : undefined;
+      if (email) {
+        const taken = await this.prisma.user.findFirst({
+          where: { email, NOT: { id: parent.userId } },
+        });
+        if (taken) throw new ConflictException('Email already registered');
+      }
       await this.prisma.user.update({
         where: { id: parent.userId },
         data: {
           ...(dto.firstName && { firstName: dto.firstName }),
           ...(dto.lastName && { lastName: dto.lastName }),
           ...(dto.phone !== undefined && { phone: dto.phone }),
+          ...(email && { email }),
         },
       });
     }

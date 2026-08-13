@@ -5,21 +5,26 @@ import { RoleName } from '@prisma/client';
 import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
 
 export class CreateUserDto {
-  @ApiProperty({ example: 'ana.garcia', description: 'Username único (3-30, [a-z0-9._-])' })
-  @Transform(({ value }) => normalizeUsername(value) ?? value)
-  @IsUsername()
-  username!: string;
-
-  @ApiPropertyOptional({ example: 'juan.perez@colegio.edu.pe' })
+  @ApiPropertyOptional({
+    description:
+      'Opcional e ignorado en el alta: el usuario de acceso es el correo. El backend genera un username interno válido.',
+  })
   @IsOptional()
+  @Transform(({ value }) => normalizeUsername(value))
+  @IsUsername()
+  username?: string;
+
+  @ApiProperty({ example: 'juan.perez@colegio.edu.pe', description: 'Correo. Obligatorio: es el usuario de acceso al portal.' })
   @Transform(({ value }) => normalizeEmail(value))
   @IsEmail()
-  email?: string;
+  email!: string;
 
-  @ApiProperty({ minLength: 8 })
+  @ApiPropertyOptional({
+    description: 'Opcional e ignorado en el alta: la contraseña es el DNI (solo dígitos).',
+  })
+  @IsOptional()
   @IsString()
-  @MinLength(8)
-  password!: string;
+  password?: string;
 
   @ApiProperty({ example: 'Juan' })
   @IsString()
@@ -28,6 +33,15 @@ export class CreateUserDto {
   @ApiProperty({ example: 'Pérez' })
   @IsString()
   lastName!: string;
+
+  @ApiProperty({
+    example: '45678901',
+    description: 'DNI. Obligatorio: también es la contraseña inicial (solo dígitos).',
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '') : value))
+  @IsString()
+  @MinLength(8, { message: 'dni must have at least 8 digits' })
+  dni!: string;
 
   @ApiPropertyOptional({ example: '+51999999999' })
   @IsOptional()

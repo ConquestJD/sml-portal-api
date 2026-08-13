@@ -4,29 +4,43 @@ import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
 
 export class CreateParentDto {
-  @ApiProperty({ example: 'luis.garcia', description: 'Username único (3-30, [a-z0-9._-])' })
-  @Transform(({ value }) => normalizeUsername(value) ?? value)
-  @IsUsername()
-  username!: string;
-
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      'Opcional e ignorado en el alta: el usuario de acceso es el correo. El backend genera un username interno válido.',
+  })
   @IsOptional()
+  @Transform(({ value }) => normalizeUsername(value))
+  @IsUsername()
+  username?: string;
+
+  @ApiProperty({ example: 'luis.garcia@correo.com', description: 'Correo del apoderado. Obligatorio: es el usuario de acceso al portal.' })
   @Transform(({ value }) => normalizeEmail(value))
   @IsEmail()
-  email?: string;
+  email!: string;
 
-  @ApiProperty({ minLength: 8 })
+  @ApiPropertyOptional({
+    description: 'Opcional e ignorado en el alta: la contraseña es el DNI del apoderado (solo dígitos).',
+  })
+  @IsOptional()
   @IsString()
-  @MinLength(8)
-  password!: string;
+  password?: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'Luis' })
   @IsString()
   firstName!: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'García' })
   @IsString()
   lastName!: string;
+
+  @ApiProperty({
+    example: '45678901',
+    description: 'DNI del apoderado. Obligatorio: también es la contraseña inicial (solo dígitos).',
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '') : value))
+  @IsString()
+  @MinLength(8, { message: 'dni must have at least 8 digits' })
+  dni!: string;
 
   @ApiPropertyOptional()
   @IsOptional()

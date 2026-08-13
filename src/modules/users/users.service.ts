@@ -13,8 +13,8 @@ import {
   paginationToSkipTake,
 } from '../../common/dtos/pagination.dto';
 import { UserStatus } from '@prisma/client';
-import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
-import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
+import { normalizeEmail } from '../../common/utils/username.util';
+import { allocateUsernameFromEmail, assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 
 @Injectable()
 export class UsersService {
@@ -55,15 +55,23 @@ export class UsersService {
   }
 
   async create(dto: CreateUserDto) {
-    const username = normalizeUsername(dto.username)!;
     const email = normalizeEmail(dto.email);
+    if (!email) {
+      throw new BadRequestException('El correo es obligatorio: es el usuario de acceso al portal.');
+    }
 
-    await assertUsernameAndEmailAvailable(this.prisma, username, email);
+    const dni = (dto.dni || '').replace(/\D/g, '');
+    if (dni.length < 8) {
+      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
+    }
 
     const role = await this.prisma.role.findUnique({ where: { name: dto.role } });
     if (!role) throw new BadRequestException(`Role ${dto.role} not found`);
 
-    const passwordHash = await hashPassword(dto.password);
+    const username = await allocateUsernameFromEmail(this.prisma, email);
+    await assertUsernameAndEmailAvailable(this.prisma, username, email);
+
+    const passwordHash = await hashPassword(dni);
     const user = await this.prisma.user.create({
       data: {
         username,
