@@ -167,6 +167,7 @@ model Student {
   grades         Grade[]
   documents      FileObject[]    @relation("StudentDocuments")
   justifications Justification[]
+  payments       Payment[]
 
   @@index([studentCode])
 }
@@ -298,13 +299,14 @@ model Enrollment {
   academicYearId String
   status         EnrollmentStatus @default(ACTIVE)
   enrolledAt     DateTime         @default(now())
+  withdrawnAt    DateTime?
   academicYear   AcademicYear     @relation(fields: [academicYearId], references: [id])
   student        Student          @relation(fields: [studentId], references: [id])
   section        Section          @relation(fields: [sectionId], references: [id])
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
-  @@unique([studentId, sectionId, academicYearId])
+  @@unique([studentId, academicYearId])
   @@index([studentId])
   @@index([sectionId])
 }
@@ -609,9 +611,10 @@ enum PaymentStatus {
 
 model Payment {
   id          String        @id @default(cuid())
-  parentId    String
-  parent      Parent        @relation(fields: [parentId], references: [id])
+  parentId    String?
+  parent      Parent?       @relation(fields: [parentId], references: [id])
   studentId   String?
+  student     Student?      @relation(fields: [studentId], references: [id])
   amount      Float
   currency    String        @default("PEN")
   category    String
@@ -624,6 +627,7 @@ model Payment {
   updatedAt   DateTime      @updatedAt
 
   @@index([parentId])
+  @@index([studentId])
 }
 
 // ─────────────────────────────────────────────

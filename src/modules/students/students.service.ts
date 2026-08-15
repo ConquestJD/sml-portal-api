@@ -14,7 +14,8 @@ import {
   buildPaginationMeta,
   paginationToSkipTake,
 } from '../../common/dtos/pagination.dto';
-import { Prisma } from '@prisma/client';
+import { generateMonthlyTuition, refreshOverdueTuition } from '../enrollments/tuition.util';
+import { Prisma, PaymentStatus, StudentStatus, UserStatus } from '@prisma/client';
 import { normalizeEmail } from '../../common/utils/username.util';
 import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
 import {
@@ -70,9 +71,9 @@ export class StudentsService {
         include: {
           user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
           enrollments: {
-            where: { status: 'ACTIVE' },
+            where: { academicYear: { status: 'ACTIVE' } },
             include: { section: true, academicYear: true },
-            take: 1,
+            orderBy: { enrolledAt: 'desc' },
           },
         },
         orderBy: { user: { lastName: 'asc' } },
@@ -214,7 +215,7 @@ export class StudentsService {
       where: { id },
       include: {
         user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
-        enrollments: { include: { section: true, academicYear: true } },
+        enrollments: { include: { section: true, academicYear: true }, orderBy: { enrolledAt: 'desc' } },
         parentLinks: { include: { parent: { include: { user: { select: { username: true, firstName: true, lastName: true, email: true, phone: true } } } } } },
       },
     });
@@ -321,9 +322,16 @@ export class StudentsService {
     });
     if (existing) throw new ConflictException('Parent already linked');
 
-    return this.prisma.studentParent.create({
+    const link = await this.prisma.studentParent.create({
       data: { studentId: id, parentId: dto.parentId, isPrimary: dto.isPrimary ?? false },
     });
+
+    await this.prisma.payment.updateMany({
+      where: { studentId: id, parentId: null },
+      data: { parentId: dto.parentId },
+    });
+
+    return link;
   }
 
   async removeParent(studentId: string, parentId: string) {
@@ -376,5 +384,96 @@ export class StudentsService {
   async importBulk(records: any[]) {
     // TODO: Parse CSV/Excel, validate, create users + students in bulk
     return { message: 'Import not yet implemented', received: records.length };
+  }
+
+  async updateAccountStatus(id: string, status: 'ACTIVE' | 'SUSPENDED') {
+    const student = await this.prisma.student.findUnique({ where: { id } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    await this.prisma.$transaction([
+      this.prisma.student.update({
+        where: { id },
+        data: { status: status === 'SUSPENDED' ? StudentStatus.SUSPENDED : StudentStatus.ACTIVE },
+      }),
+      this.prisma.user.update({
+        where: { id: student.userId },
+        data: { status: status === 'SUSPENDED' ? UserStatus.SUSPENDED : UserStatus.ACTIVE },
+      }),
+    ]);
+
+    return this.findOne(id);
+  }
+
+  async getPayments(id: string) {
+    const student = await this.findOne(id);
+    const current = student.enrollments.find(
+      (e) => e.academicYear?.status === 'ACTIVE' && e.status === 'ACTIVE',
+    );
+    if (current) {
+      await generateMonthlyTuition(this.prisma, {
+        studentId: id,
+        academicYearId: current.academicYearId,
+        enrolledAt: current.enrolledAt,
+      });
+    }
+    await refreshOverdueTuition(this.prisma, id);
+    return this.prisma.payment.findMany({
+      where: { studentId: id },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  async createPayment(
+    id: string,
+    dto: {
+      concept: string;
+      amount: number;
+      dueDate?: string;
+      paidAt?: string;
+      status?: PaymentStatus;
+      paymentMethod?: string;
+      reference?: string;
+      notes?: string;
+      category?: string;
+    },
+  ) {
+    await this.findOne(id);
+    const parentLink = await this.prisma.studentParent.findFirst({
+      where: { studentId: id },
+      orderBy: { isPrimary: 'desc' },
+    });
+
+    const status = dto.status ?? PaymentStatus.PENDING;
+    return this.prisma.payment.create({
+      data: {
+        studentId: id,
+        parentId: parentLink?.parentId ?? null,
+        amount: dto.amount,
+        category: dto.category || 'otros',
+        description: dto.notes ? `${dto.concept} — ${dto.notes}` : dto.concept,
+        status,
+        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+        paidAt: status === PaymentStatus.PAID ? (dto.paidAt ? new Date(dto.paidAt) : new Date()) : null,
+      },
+    });
+  }
+
+  async updatePayment(
+    studentId: string,
+    paymentId: string,
+    data: { status: PaymentStatus },
+  ) {
+    const payment = await this.prisma.payment.findFirst({
+      where: { id: paymentId, studentId },
+    });
+    if (!payment) throw new NotFoundException('Payment not found');
+
+    return this.prisma.payment.update({
+      where: { id: paymentId },
+      data: {
+        status: data.status,
+        paidAt: data.status === PaymentStatus.PAID ? new Date() : payment.paidAt,
+      },
+    });
   }
 }

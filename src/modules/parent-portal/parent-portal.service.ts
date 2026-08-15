@@ -275,7 +275,7 @@ export class ParentPortalService {
     const parent = await this.getParentByUserId(userId);
     await this.validateChildAccess(parent.id, childId);
 
-    const where: any = { parentId: parent.id, studentId: childId };
+    const where: any = { studentId: childId };
     if (query.status) where.status = query.status;
     if (query.category) where.category = query.category;
     if (query.search) where.description = { contains: query.search, mode: 'insensitive' };

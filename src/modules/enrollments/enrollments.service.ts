@@ -4,6 +4,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString } from 'class-validator';
 import { EnrollmentStatus } from '@prisma/client';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
+import { cancelFutureTuition, generateMonthlyTuition } from './tuition.util';
 
 export class CreateEnrollmentDto {
   @ApiProperty() @IsString() studentId: string;
@@ -50,20 +51,78 @@ export class EnrollmentsService {
   }
 
   async create(dto: CreateEnrollmentDto) {
-    const existing = await this.prisma.enrollment.findUnique({
-      where: { studentId_sectionId_academicYearId: { studentId: dto.studentId, sectionId: dto.sectionId, academicYearId: dto.academicYearId } },
-    });
-    if (existing) throw new ConflictException('Student already enrolled in this section for this year');
+    const [student, section, year] = await Promise.all([
+      this.prisma.student.findUnique({ where: { id: dto.studentId } }),
+      this.prisma.section.findUnique({ where: { id: dto.sectionId } }),
+      this.prisma.academicYear.findUnique({ where: { id: dto.academicYearId } }),
+    ]);
+    if (!student) throw new NotFoundException('Student not found');
+    if (!section) throw new NotFoundException('Section not found');
+    if (!year) throw new NotFoundException('Academic year not found');
 
-    return this.prisma.enrollment.create({
+    const existing = await this.prisma.enrollment.findFirst({
+      where: { studentId: dto.studentId, academicYearId: dto.academicYearId },
+    });
+    if (existing) {
+      throw new ConflictException('El estudiante ya tiene una matrícula en este año lectivo');
+    }
+
+    const enrollment = await this.prisma.enrollment.create({
       data: dto,
       include: { student: true, section: true, academicYear: true },
     });
+
+    await this.prisma.student.update({
+      where: { id: dto.studentId },
+      data: {
+        grade: section.grade,
+        level: section.level ?? student.level,
+        status: 'ACTIVE',
+      },
+    });
+
+    await generateMonthlyTuition(this.prisma, {
+      studentId: dto.studentId,
+      academicYearId: dto.academicYearId,
+      enrolledAt: enrollment.enrolledAt,
+    });
+
+    return enrollment;
   }
 
   async update(id: string, data: { status: EnrollmentStatus }) {
     const enrollment = await this.prisma.enrollment.findUnique({ where: { id } });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
-    return this.prisma.enrollment.update({ where: { id }, data });
+
+    if (data.status === EnrollmentStatus.WITHDRAWN && enrollment.status === EnrollmentStatus.ACTIVE) {
+      const now = new Date();
+      const updated = await this.prisma.enrollment.update({
+        where: { id },
+        data: { status: data.status, withdrawnAt: now },
+        include: { student: true, section: true, academicYear: true },
+      });
+      await cancelFutureTuition(this.prisma, enrollment.studentId, now);
+      return updated;
+    }
+
+    if (data.status === EnrollmentStatus.ACTIVE && enrollment.status !== EnrollmentStatus.ACTIVE) {
+      const updated = await this.prisma.enrollment.update({
+        where: { id },
+        data: { status: data.status, withdrawnAt: null },
+        include: { student: true, section: true, academicYear: true },
+      });
+      await generateMonthlyTuition(this.prisma, {
+        studentId: enrollment.studentId,
+        academicYearId: enrollment.academicYearId,
+        enrolledAt: new Date(),
+      });
+      return updated;
+    }
+
+    return this.prisma.enrollment.update({
+      where: { id },
+      data,
+      include: { student: true, section: true, academicYear: true },
+    });
   }
 }

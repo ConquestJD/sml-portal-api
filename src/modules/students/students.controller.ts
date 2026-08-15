@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Put,
+  Patch,
   Query,
   Redirect,
   UploadedFiles,
@@ -22,6 +23,33 @@ import { AddParentToStudentDto } from './dto/add-parent.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
+import { PaymentStatus } from '@prisma/client';
+import { IsEnum, IsIn, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+class UpdateStudentAccountStatusDto {
+  @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] })
+  @IsIn(['ACTIVE', 'SUSPENDED'])
+  status: 'ACTIVE' | 'SUSPENDED';
+}
+
+class CreateStudentPaymentDto {
+  @ApiProperty() @IsString() concept: string;
+  @ApiProperty() @IsNumber() @Min(0.01) amount: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() dueDate?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() paidAt?: string;
+  @ApiPropertyOptional({ enum: PaymentStatus }) @IsOptional() @IsEnum(PaymentStatus) status?: PaymentStatus;
+  @ApiPropertyOptional() @IsOptional() @IsString() paymentMethod?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() reference?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() category?: string;
+}
+
+class UpdateStudentPaymentDto {
+  @ApiProperty({ enum: PaymentStatus })
+  @IsEnum(PaymentStatus)
+  status: PaymentStatus;
+}
 
 @ApiTags('Students')
 @ApiBearerAuth('access-token')
@@ -52,6 +80,34 @@ export class StudentsController {
   @ApiOperation({ summary: 'Actualizar datos del estudiante' })
   update(@Param('id') id: string, @Body() dto: Partial<CreateStudentDto>) {
     return this.studentsService.update(id, dto);
+  }
+
+  @Patch(':id/status')
+  @ApiOperation({ summary: 'Suspender o reactivar la cuenta del estudiante' })
+  updateAccountStatus(@Param('id') id: string, @Body() dto: UpdateStudentAccountStatusDto) {
+    return this.studentsService.updateAccountStatus(id, dto.status);
+  }
+
+  @Get(':id/payments')
+  @ApiOperation({ summary: 'Pensiones y pagos del estudiante' })
+  getPayments(@Param('id') id: string) {
+    return this.studentsService.getPayments(id);
+  }
+
+  @Post(':id/payments')
+  @ApiOperation({ summary: 'Registrar un pago adicional' })
+  createPayment(@Param('id') id: string, @Body() dto: CreateStudentPaymentDto) {
+    return this.studentsService.createPayment(id, dto);
+  }
+
+  @Patch(':id/payments/:paymentId')
+  @ApiOperation({ summary: 'Actualizar estado de un pago' })
+  updatePayment(
+    @Param('id') id: string,
+    @Param('paymentId') paymentId: string,
+    @Body() dto: UpdateStudentPaymentDto,
+  ) {
+    return this.studentsService.updatePayment(id, paymentId, dto);
   }
 
   @Get(':id/academic-history')
