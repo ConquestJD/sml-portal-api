@@ -19,6 +19,7 @@ export class CoursesService {
     if (grade) where.grade = grade;
     if (level) where.level = level;
     if (status) where.status = status;
+    else where.status = { not: 'ARCHIVED' };
 
     const [data, total] = await Promise.all([
       this.prisma.course.findMany({ where, skip, take, orderBy: { name: 'asc' } }),
@@ -83,8 +84,20 @@ export class CoursesService {
   }
 
   async remove(id: string) {
-    await this.findOne(id);
-    await this.prisma.course.update({ where: { id }, data: { status: 'ARCHIVED' } });
+    const course = await this.findOne(id);
+    const archivedCode = `${course.code}__arch_${Date.now().toString(36)}`;
+
+    await this.prisma.$transaction([
+      this.prisma.teacherAssignment.updateMany({
+        where: { courseId: id },
+        data: { isActive: false },
+      }),
+      this.prisma.course.update({
+        where: { id },
+        data: { status: 'ARCHIVED', code: archivedCode },
+      }),
+    ]);
+
     return { message: 'Course archived' };
   }
 
