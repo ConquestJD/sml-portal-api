@@ -14,7 +14,7 @@ import {
   buildPaginationMeta,
   paginationToSkipTake,
 } from '../../common/dtos/pagination.dto';
-import { generateMonthlyTuition, refreshOverdueTuition } from '../enrollments/tuition.util';
+import { refreshOverdueTuition, ensureMonthlyTuitionForStudents, summarizeTuition, PENSION_CATEGORY, generateMonthlyTuition, startOfToday } from '../enrollments/tuition.util';
 import { Prisma, PaymentStatus, StudentStatus, UserStatus } from '@prisma/client';
 import { normalizeEmail } from '../../common/utils/username.util';
 import { assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
@@ -33,8 +33,9 @@ export class StudentsService {
   ) {}
 
   async findAll(query: QueryStudentsDto) {
-    const { page = 1, pageSize = 20, grade, level, section, status, search } = query;
+    const { page = 1, pageSize = 20, grade, level, section, status, search, academicYearId } = query;
     const { skip, take } = paginationToSkipTake(Number(page), Number(pageSize));
+    const year = await this.resolveAcademicYear(academicYearId);
 
     const where: any = {};
     if (status) where.status = status;
@@ -56,12 +57,13 @@ export class StudentsService {
         },
       ];
     }
-    // section filter still supported via enrollments for backward compatibility
     if (section) {
       where.enrollments = {
-        some: { section: { name: section }, status: 'ACTIVE' },
+        some: { section: { name: section }, academicYearId: year?.id, status: 'ACTIVE' },
       };
     }
+
+    const enrollmentWhere = year ? { academicYearId: year.id } : { academicYear: { status: 'ACTIVE' as const } };
 
     const [data, total] = await Promise.all([
       this.prisma.student.findMany({
@@ -71,7 +73,7 @@ export class StudentsService {
         include: {
           user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
           enrollments: {
-            where: { academicYear: { status: 'ACTIVE' } },
+            where: enrollmentWhere,
             include: { section: true, academicYear: true },
             orderBy: { enrolledAt: 'desc' },
           },
@@ -81,14 +83,90 @@ export class StudentsService {
       this.prisma.student.count({ where }),
     ]);
 
+    const missingEnrollment = data.filter(
+      (s) => s.status === 'ACTIVE' && !(s.enrollments?.length) && (s.grade || '').trim(),
+    );
+    for (const student of missingEnrollment) {
+      try {
+        await this.ensureCurrentYearEnrollment(student.id, student.grade, student.level);
+      } catch {
+        // Sin año vigente o grado, se deja sin matrícula.
+      }
+    }
+    if (missingEnrollment.length && year) {
+      const fresh = await this.prisma.enrollment.findMany({
+        where: { studentId: { in: missingEnrollment.map((s) => s.id) }, academicYearId: year.id },
+        include: { section: true, academicYear: true },
+      });
+      const byStudent = new Map(fresh.map((e) => [e.studentId, e]));
+      for (const student of data) {
+        const enrollment = byStudent.get(student.id);
+        if (enrollment && !student.enrollments.length) student.enrollments.push(enrollment);
+      }
+    }
+
+    const activeEnrollments = data.flatMap((s) =>
+      s.enrollments
+        .filter((e) => e.status === 'ACTIVE')
+        .map((e) => ({ studentId: s.id, academicYearId: e.academicYearId, enrolledAt: e.enrolledAt })),
+    );
+    await ensureMonthlyTuitionForStudents(this.prisma, activeEnrollments);
+
+    const studentIds = data.map((s) => s.id);
+    const pensions = studentIds.length
+      ? await this.prisma.payment.findMany({
+          where: {
+            studentId: { in: studentIds },
+            category: PENSION_CATEGORY,
+            ...(year
+              ? { dueDate: { gte: year.startDate, lte: year.endDate } }
+              : {}),
+          },
+          select: { studentId: true, status: true, dueDate: true },
+        })
+      : [];
+
+    const pensionsByStudent = new Map<string, typeof pensions>();
+    for (const payment of pensions) {
+      const studentId = payment.studentId ?? '';
+      const list = pensionsByStudent.get(studentId) ?? [];
+      list.push(payment);
+      pensionsByStudent.set(studentId, list);
+    }
+
+    const withTuition = data.map((student) => ({
+      ...student,
+      tuition: summarizeTuition(pensionsByStudent.get(student.id) ?? []),
+    }));
+
     return {
       success: true,
-      data,
-      meta: buildPaginationMeta(total, Number(page), Number(pageSize)),
+      data: withTuition,
+      meta: {
+        ...buildPaginationMeta(total, Number(page), Number(pageSize)),
+        academicYear: year ? { id: year.id, name: year.name, status: year.status } : null,
+      },
     };
   }
 
+  private async resolveAcademicYear(academicYearId?: string) {
+    if (academicYearId) {
+      const year = await this.prisma.academicYear.findUnique({ where: { id: academicYearId } });
+      if (year) return year;
+    }
+    const active = await this.prisma.academicYear.findFirst({
+      where: { status: 'ACTIVE' },
+      orderBy: { startDate: 'desc' },
+    });
+    if (active) return active;
+    return this.prisma.academicYear.findFirst({ orderBy: { startDate: 'desc' } });
+  }
+
   async create(dto: CreateStudentDto) {
+    if (!(dto.grade || '').trim()) {
+      throw new BadRequestException('El grado es obligatorio: el alumno se matricula en el año vigente.');
+    }
+
     const email = normalizeEmail(dto.email);
     if (email) {
       const taken = await this.prisma.user.findUnique({ where: { email } });
@@ -137,25 +215,7 @@ export class StudentsService {
           },
         });
 
-        return this.prisma.student.findUnique({
-          where: { studentCode },
-          include: {
-            user: {
-              select: {
-                id: true,
-                username: true,
-                email: true,
-                firstName: true,
-                lastName: true,
-                phone: true,
-                status: true,
-                avatarUrl: true,
-              },
-            },
-            enrollments: { include: { section: true, academicYear: true } },
-            parentLinks: true,
-          },
-        });
+        return this.enrollNewStudent(studentCode, dto.grade, dto.level);
       } catch (err) {
         if (this.isRetryableCodeConflict(err) && attempt < maxAttempts - 1) continue;
         this.rethrowUniqueConflict(err);
@@ -164,6 +224,73 @@ export class StudentsService {
     }
 
     throw new ConflictException('No se pudo asignar un código de alumno. Intenta de nuevo.');
+  }
+
+  private async enrollNewStudent(studentCode: string, grade?: string, level?: string) {
+    const student = await this.prisma.student.findUnique({ where: { studentCode } });
+    if (!student) throw new NotFoundException('Student not found');
+    await this.ensureCurrentYearEnrollment(student.id, grade || student.grade, level || student.level);
+    return this.findOne(student.id);
+  }
+
+  async ensureCurrentYearEnrollment(studentId: string, grade?: string | null, level?: string | null) {
+    const year = await this.resolveAcademicYear();
+    if (!year) throw new BadRequestException('No hay un año académico vigente para matricular al alumno.');
+    const gradeName = (grade || '').trim();
+    if (!gradeName) {
+      throw new BadRequestException('El grado es obligatorio para matricular al alumno en el año vigente.');
+    }
+
+    const existing = await this.prisma.enrollment.findUnique({
+      where: { studentId_academicYearId: { studentId, academicYearId: year.id } },
+    });
+    if (existing) {
+      if (existing.status === 'ACTIVE') {
+        await generateMonthlyTuition(this.prisma, {
+          studentId,
+          academicYearId: year.id,
+          enrolledAt: existing.enrolledAt,
+        });
+      }
+      return existing;
+    }
+
+    const section = await this.findOrCreateSection(year.id, gradeName, level);
+    const enrollment = await this.prisma.enrollment.create({
+      data: {
+        studentId,
+        sectionId: section.id,
+        academicYearId: year.id,
+        status: 'ACTIVE',
+      },
+    });
+    await this.prisma.student.update({
+      where: { id: studentId },
+      data: { grade: gradeName, level: level || undefined, status: 'ACTIVE' },
+    });
+    await generateMonthlyTuition(this.prisma, {
+      studentId,
+      academicYearId: year.id,
+      enrolledAt: enrollment.enrolledAt,
+    });
+    return enrollment;
+  }
+
+  private async findOrCreateSection(academicYearId: string, grade: string, level?: string | null) {
+    const existing = await this.prisma.section.findFirst({
+      where: { academicYearId, grade: { equals: grade, mode: 'insensitive' } },
+      orderBy: { name: 'asc' },
+    });
+    if (existing) return existing;
+    return this.prisma.section.create({
+      data: {
+        name: 'A',
+        grade,
+        level: level || undefined,
+        academicYearId,
+        capacity: 30,
+      },
+    });
   }
 
   /** Siguiente código `sYYYYNNN` según el correlativo numérico más alto del año. */
@@ -386,37 +513,59 @@ export class StudentsService {
     return { message: 'Import not yet implemented', received: records.length };
   }
 
-  async updateAccountStatus(id: string, status: 'ACTIVE' | 'SUSPENDED') {
+  async updateAccountStatus(id: string, status: 'ACTIVE' | 'SUSPENDED', reason?: string) {
     const student = await this.prisma.student.findUnique({ where: { id } });
     if (!student) throw new NotFoundException('Student not found');
+
+    if (status === 'SUSPENDED') {
+      const motivo = (reason || '').trim();
+      if (motivo.length < 3) {
+        throw new BadRequestException('Indica el motivo de la suspensión.');
+      }
+      await this.prisma.$transaction([
+        this.prisma.student.update({
+          where: { id },
+          data: { status: StudentStatus.SUSPENDED, suspendReason: motivo, suspendedAt: new Date() },
+        }),
+        this.prisma.user.update({
+          where: { id: student.userId },
+          data: { status: UserStatus.SUSPENDED },
+        }),
+      ]);
+      return this.findOne(id);
+    }
 
     await this.prisma.$transaction([
       this.prisma.student.update({
         where: { id },
-        data: { status: status === 'SUSPENDED' ? StudentStatus.SUSPENDED : StudentStatus.ACTIVE },
+        data: { status: StudentStatus.ACTIVE, suspendedAt: null },
       }),
       this.prisma.user.update({
         where: { id: student.userId },
-        data: { status: status === 'SUSPENDED' ? UserStatus.SUSPENDED : UserStatus.ACTIVE },
+        data: { status: UserStatus.ACTIVE },
       }),
     ]);
-
+    if (student.grade) {
+      await this.ensureCurrentYearEnrollment(id, student.grade, student.level);
+    }
     return this.findOne(id);
   }
 
   async getPayments(id: string) {
     const student = await this.findOne(id);
-    const current = student.enrollments.find(
-      (e) => e.academicYear?.status === 'ACTIVE' && e.status === 'ACTIVE',
-    );
-    if (current) {
-      await generateMonthlyTuition(this.prisma, {
-        studentId: id,
-        academicYearId: current.academicYearId,
-        enrolledAt: current.enrolledAt,
-      });
+    const activeEnrollments = student.enrollments.filter((e) => e.status === 'ACTIVE');
+    if (activeEnrollments.length) {
+      await ensureMonthlyTuitionForStudents(
+        this.prisma,
+        activeEnrollments.map((e) => ({
+          studentId: id,
+          academicYearId: e.academicYearId,
+          enrolledAt: e.enrolledAt,
+        })),
+      );
+    } else {
+      await refreshOverdueTuition(this.prisma, id);
     }
-    await refreshOverdueTuition(this.prisma, id);
     return this.prisma.payment.findMany({
       where: { studentId: id },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
@@ -461,18 +610,24 @@ export class StudentsService {
   async updatePayment(
     studentId: string,
     paymentId: string,
-    data: { status: PaymentStatus },
+    data: { status: PaymentStatus; notes?: string },
   ) {
     const payment = await this.prisma.payment.findFirst({
       where: { id: paymentId, studentId },
     });
     if (!payment) throw new NotFoundException('Payment not found');
 
+    let status = data.status;
+    if (status === PaymentStatus.PENDING && payment.dueDate && payment.dueDate < startOfToday()) {
+      status = PaymentStatus.OVERDUE;
+    }
+
     return this.prisma.payment.update({
       where: { id: paymentId },
       data: {
-        status: data.status,
-        paidAt: data.status === PaymentStatus.PAID ? new Date() : payment.paidAt,
+        status,
+        notes: data.notes !== undefined ? data.notes : payment.notes,
+        paidAt: status === PaymentStatus.PAID ? new Date() : (status === PaymentStatus.CANCELLED ? null : payment.paidAt),
       },
     });
   }

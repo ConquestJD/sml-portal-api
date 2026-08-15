@@ -157,6 +157,8 @@ model Student {
   bloodType    String?
   medicalNotes String?
   status       StudentStatus @default(ACTIVE)
+  suspendReason String?
+  suspendedAt   DateTime?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -623,6 +625,7 @@ model Payment {
   dueDate     DateTime?
   paidAt      DateTime?
   receiptUrl  String?
+  notes       String?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 

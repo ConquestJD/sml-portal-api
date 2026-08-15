@@ -37,59 +37,8 @@ export function startOfToday(): Date {
 export async function generateMonthlyTuition(
   prisma: PrismaService,
   opts: { studentId: string; academicYearId: string; enrolledAt: Date },
-): Promise<number> {
-  const year = await prisma.academicYear.findUnique({ where: { id: opts.academicYearId } });
-  if (!year) return 0;
-
-  const parentLink = await prisma.studentParent.findFirst({
-    where: { studentId: opts.studentId },
-    orderBy: { isPrimary: 'desc' },
-  });
-
-  const billingStart = opts.enrolledAt > year.startDate ? opts.enrolledAt : year.startDate;
-  const months = monthStartsInclusive(billingStart, year.endDate);
-  const today = startOfToday();
-  let created = 0;
-
-  for (const monthStart of months) {
-    const dueDate = pensionDueDate(monthStart);
-    const existing = await prisma.payment.findFirst({
-      where: {
-        studentId: opts.studentId,
-        category: PENSION_CATEGORY,
-        dueDate,
-      },
-    });
-
-    if (existing) {
-      if (existing.status === PaymentStatus.CANCELLED) {
-        await prisma.payment.update({
-          where: { id: existing.id },
-          data: {
-            status: dueDate < today ? PaymentStatus.OVERDUE : PaymentStatus.PENDING,
-            parentId: existing.parentId ?? parentLink?.parentId ?? undefined,
-          },
-        });
-      }
-      continue;
-    }
-
-    await prisma.payment.create({
-      data: {
-        studentId: opts.studentId,
-        parentId: parentLink?.parentId ?? null,
-        amount: MONTHLY_TUITION_AMOUNT,
-        currency: 'PEN',
-        category: PENSION_CATEGORY,
-        description: pensionLabel(monthStart),
-        dueDate,
-        status: dueDate < today ? PaymentStatus.OVERDUE : PaymentStatus.PENDING,
-      },
-    });
-    created += 1;
-  }
-
-  return created;
+): Promise<void> {
+  await ensureMonthlyTuitionForStudents(prisma, [opts]);
 }
 
 export async function cancelFutureTuition(
@@ -118,4 +67,93 @@ export async function refreshOverdueTuition(prisma: PrismaService, studentId?: s
     ...(studentId ? { studentId } : {}),
   };
   await prisma.payment.updateMany({ where, data: { status: PaymentStatus.OVERDUE } });
+}
+
+export function monthKey(studentId: string, date: Date): string {
+  return `${studentId}|${date.getFullYear()}-${date.getMonth()}`;
+}
+
+export function monthTitle(date: Date): string {
+  const name = MONTH_NAMES[date.getMonth()] ?? '';
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${date.getFullYear()}`;
+}
+
+export type TuitionSummary = {
+  overdueCount: number;
+  overdueMonths: string[];
+  currentMonthStatus: 'PAID' | 'PENDING' | 'OVERDUE' | 'CANCELLED' | 'NONE';
+  currentMonth: string;
+};
+
+export function summarizeTuition(
+  payments: Array<{ status: PaymentStatus; dueDate: Date | null }>,
+  now = new Date(),
+): TuitionSummary {
+  const overdue = payments.filter((p) => p.status === PaymentStatus.OVERDUE && p.dueDate);
+  const current = payments.find(
+    (p) => p.dueDate && p.dueDate.getFullYear() === now.getFullYear() && p.dueDate.getMonth() === now.getMonth(),
+  );
+  return {
+    overdueCount: overdue.length,
+    overdueMonths: overdue
+      .sort((a, b) => (a.dueDate!.getTime() - b.dueDate!.getTime()))
+      .map((p) => monthTitle(p.dueDate!)),
+    currentMonthStatus: current?.status ?? 'NONE',
+    currentMonth: monthTitle(new Date(now.getFullYear(), now.getMonth(), 1)),
+  };
+}
+
+export async function ensureMonthlyTuitionForStudents(
+  prisma: PrismaService,
+  enrollments: Array<{ studentId: string; academicYearId: string; enrolledAt: Date }>,
+): Promise<void> {
+  if (!enrollments.length) return;
+
+  const yearIds = [...new Set(enrollments.map((e) => e.academicYearId))];
+  const years = await prisma.academicYear.findMany({ where: { id: { in: yearIds } } });
+  const yearMap = new Map(years.map((y) => [y.id, y]));
+
+  const studentIds = [...new Set(enrollments.map((e) => e.studentId))];
+  const [existing, parentLinks] = await Promise.all([
+    prisma.payment.findMany({
+      where: { studentId: { in: studentIds }, category: PENSION_CATEGORY },
+      select: { id: true, studentId: true, dueDate: true, status: true },
+    }),
+    prisma.studentParent.findMany({
+      where: { studentId: { in: studentIds } },
+      orderBy: { isPrimary: 'desc' },
+    }),
+  ]);
+
+  const existingByMonth = new Map(existing.filter((p) => p.dueDate).map((p) => [monthKey(p.studentId, p.dueDate!), p]));
+  const parentByStudent = new Map<string, string>();
+  for (const link of parentLinks) {
+    if (!parentByStudent.has(link.studentId)) parentByStudent.set(link.studentId, link.parentId);
+  }
+
+  const today = startOfToday();
+  const toCreate: Prisma.PaymentCreateManyInput[] = [];
+
+  for (const enrollment of enrollments) {
+    const year = yearMap.get(enrollment.academicYearId);
+    if (!year) continue;
+    for (const monthStart of monthStartsInclusive(year.startDate, year.endDate)) {
+      const dueDate = pensionDueDate(monthStart);
+      const found = existingByMonth.get(monthKey(enrollment.studentId, dueDate));
+      if (found) continue;
+      toCreate.push({
+        studentId: enrollment.studentId,
+        parentId: parentByStudent.get(enrollment.studentId) ?? null,
+        amount: MONTHLY_TUITION_AMOUNT,
+        currency: 'PEN',
+        category: PENSION_CATEGORY,
+        description: pensionLabel(monthStart),
+        dueDate,
+        status: dueDate < today ? PaymentStatus.OVERDUE : PaymentStatus.PENDING,
+      });
+    }
+  }
+
+  if (toCreate.length) await prisma.payment.createMany({ data: toCreate });
+  await refreshOverdueTuition(prisma);
 }

@@ -24,13 +24,19 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
 import { PaymentStatus } from '@prisma/client';
-import { IsEnum, IsIn, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsEnum, IsIn, IsNumber, IsOptional, IsString, Min, MinLength, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 class UpdateStudentAccountStatusDto {
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] })
   @IsIn(['ACTIVE', 'SUSPENDED'])
   status: 'ACTIVE' | 'SUSPENDED';
+
+  @ApiPropertyOptional({ description: 'Obligatorio al suspender' })
+  @ValidateIf((o) => o.status === 'SUSPENDED')
+  @IsString()
+  @MinLength(3, { message: 'Indica el motivo de la suspensión.' })
+  reason?: string;
 }
 
 class CreateStudentPaymentDto {
@@ -49,6 +55,11 @@ class UpdateStudentPaymentDto {
   @ApiProperty({ enum: PaymentStatus })
   @IsEnum(PaymentStatus)
   status: PaymentStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 @ApiTags('Students')
@@ -85,7 +96,7 @@ export class StudentsController {
   @Patch(':id/status')
   @ApiOperation({ summary: 'Suspender o reactivar la cuenta del estudiante' })
   updateAccountStatus(@Param('id') id: string, @Body() dto: UpdateStudentAccountStatusDto) {
-    return this.studentsService.updateAccountStatus(id, dto.status);
+    return this.studentsService.updateAccountStatus(id, dto.status, dto.reason);
   }
 
   @Get(':id/payments')

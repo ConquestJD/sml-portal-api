@@ -117,6 +117,11 @@ export class QueryStudentsDto {
   @IsString()
   search?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  academicYearId?: string;
+
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
   page?: number = 1;

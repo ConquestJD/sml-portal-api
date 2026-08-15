@@ -123,22 +123,26 @@ async function main() {
   // Create sample academic year
   console.log('Creating academic year...');
   const academicYear = await prisma.academicYear.upsert({
-    where: { name: '2025' },
+    where: { name: '2026' },
     create: {
-      name: '2025',
-      startDate: new Date('2025-03-01'),
-      endDate: new Date('2025-12-20'),
+      name: '2026',
+      startDate: new Date('2026-03-01'),
+      endDate: new Date('2026-12-20'),
       status: 'ACTIVE',
     },
-    update: {},
+    update: {
+      startDate: new Date('2026-03-01'),
+      endDate: new Date('2026-12-20'),
+      status: 'ACTIVE',
+    },
   });
 
   // Create periods
   const periods = [
-    { name: 'I Bimestre', startDate: '2025-03-01', endDate: '2025-04-30', order: 1 },
-    { name: 'II Bimestre', startDate: '2025-05-01', endDate: '2025-06-30', order: 2 },
-    { name: 'III Bimestre', startDate: '2025-07-15', endDate: '2025-09-30', order: 3 },
-    { name: 'IV Bimestre', startDate: '2025-10-01', endDate: '2025-12-20', order: 4 },
+    { name: 'I Bimestre', startDate: '2026-03-01', endDate: '2026-04-30', order: 1 },
+    { name: 'II Bimestre', startDate: '2026-05-01', endDate: '2026-06-30', order: 2 },
+    { name: 'III Bimestre', startDate: '2026-07-15', endDate: '2026-09-30', order: 3 },
+    { name: 'IV Bimestre', startDate: '2026-10-01', endDate: '2026-12-20', order: 4 },
   ];
 
   for (const p of periods) {
@@ -224,7 +228,7 @@ async function main() {
 
   // Create enrollment
   await prisma.enrollment.upsert({
-    where: { studentId_sectionId_academicYearId: { studentId: student.id, sectionId: section.id, academicYearId: academicYear.id } },
+    where: { studentId_academicYearId: { studentId: student.id, academicYearId: academicYear.id } },
     create: { studentId: student.id, sectionId: section.id, academicYearId: academicYear.id, status: 'ACTIVE' },
     update: {},
   });
