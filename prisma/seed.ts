@@ -178,7 +178,7 @@ async function main() {
 
   const teacher = await prisma.teacher.upsert({
     where: { userId: teacherUser.id },
-    create: { userId: teacherUser.id, teacherCode: 'TCH-001', specialty: 'Matemáticas' },
+    create: { userId: teacherUser.id, teacherCode: 'TCH-001' },
     update: {},
   });
 

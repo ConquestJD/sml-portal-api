@@ -794,10 +794,12 @@ export class TeacherPortalService {
     return teacher;
   }
 
-  async updateProfile(userId: string, data: { bio?: string; specialty?: string; phone?: string }) {
+  async updateProfile(userId: string, data: { bio?: string; phone?: string }) {
     const teacher = await this.getTeacherByUserId(userId);
 
-    await this.prisma.teacher.update({ where: { id: teacher.id }, data: { bio: data.bio, specialty: data.specialty } });
+    if (data.bio !== undefined) {
+      await this.prisma.teacher.update({ where: { id: teacher.id }, data: { bio: data.bio } });
+    }
     if (data.phone !== undefined) {
       await this.prisma.user.update({ where: { id: userId }, data: { phone: data.phone } });
     }

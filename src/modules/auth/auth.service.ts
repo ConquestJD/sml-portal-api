@@ -54,11 +54,6 @@ export class AuthService {
     const valid = await verifyPassword(user.passwordHash, dto.password);
     if (!valid) throw new UnauthorizedException('Invalid credentials');
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
-
     const tokens = await this.generateTokens(user.id, user.username, user.email, user.role.name);
 
     return {

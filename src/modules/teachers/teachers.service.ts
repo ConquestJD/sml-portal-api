@@ -77,7 +77,7 @@ export class TeachersService {
         phone: dto.phone,
         roleId: teacherRole.id,
         teacher: {
-          create: { teacherCode, specialty: dto.specialty, bio: dto.bio },
+          create: { teacherCode, bio: dto.bio },
         },
       },
     });
@@ -121,7 +121,6 @@ export class TeachersService {
     const updated = await this.prisma.teacher.update({
       where: { id },
       data: {
-        ...(dto.specialty !== undefined && { specialty: dto.specialty }),
         ...(dto.bio !== undefined && { bio: dto.bio }),
       },
     });

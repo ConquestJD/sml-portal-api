@@ -590,7 +590,6 @@ Historial de pagos del padre.
   "firstName": "Carlos",
   "lastName": "Mendoza",
   "teacherCode": "TCH-002",
-  "specialty": "Matemáticas",
   "bio": "Licenciado en Educación..."
 }
 ```
@@ -979,7 +978,6 @@ POST /teacher/profile/photo    (multipart, campo: photo)
 ```json
 {
   "bio": "Licenciado en Matemáticas con 10 años de experiencia.",
-  "specialty": "Álgebra y Geometría",
   "phone": "+51999888777"
 }
 ```
@@ -1422,7 +1420,7 @@ Cada usuario tiene un único perfil según su rol:
 ```
 User (id, email, firstName, lastName)
   └── Student (id, studentCode, birthDate, ...)
-  └── Teacher (id, teacherCode, specialty, ...)
+  └── Teacher (id, teacherCode, ...)
   └── Parent  (id, relationship, occupation, ...)
 ```
 

@@ -62,7 +62,6 @@ model User {
   status       UserStatus  @default(ACTIVE)
   roleId       String
   role         Role        @relation(fields: [roleId], references: [id])
-  lastLoginAt  DateTime?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
@@ -216,7 +215,6 @@ model Teacher {
   userId      String        @unique
   user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   teacherCode String        @unique
-  specialty   String?
   bio         String?
   status      TeacherStatus @default(ACTIVE)
   createdAt   DateTime      @default(now())

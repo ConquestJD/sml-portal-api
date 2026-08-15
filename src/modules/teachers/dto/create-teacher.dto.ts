@@ -55,11 +55,6 @@ export class CreateTeacherDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  specialty?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
   bio?: string;
 }
 
