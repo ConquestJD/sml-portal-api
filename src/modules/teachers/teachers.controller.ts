@@ -53,6 +53,12 @@ export class TeachersController {
     return this.teachersService.update(id, dto);
   }
 
+  @Delete(':id')
+  @ApiOperation({ summary: 'Desactivar cuenta del profesor' })
+  remove(@Param('id') id: string) {
+    return this.teachersService.remove(id);
+  }
+
   @Get(':id/courses/active')
   @ApiOperation({ summary: 'Cursos activos del profesor' })
   getActiveCourses(@Param('id') id: string) {

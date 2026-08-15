@@ -16,6 +16,7 @@ export class TeachersService {
 
     const where: any = {};
     if (status) where.status = status;
+    else where.status = { not: 'INACTIVE' };
     if (search) {
       where.user = {
         OR: [
@@ -159,6 +160,27 @@ export class TeachersService {
       include: { course: true, section: true },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async remove(id: string) {
+    const teacher = await this.findOne(id);
+
+    await this.prisma.$transaction([
+      this.prisma.teacherAssignment.updateMany({
+        where: { teacherId: id },
+        data: { isActive: false },
+      }),
+      this.prisma.teacher.update({
+        where: { id },
+        data: { status: 'INACTIVE' },
+      }),
+      this.prisma.user.update({
+        where: { id: teacher.userId },
+        data: { status: 'INACTIVE' },
+      }),
+    ]);
+
+    return { message: 'Teacher deactivated' };
   }
 
   async assignCourse(id: string, body: { courseId: string; sectionId: string; academicYearId?: string }) {
