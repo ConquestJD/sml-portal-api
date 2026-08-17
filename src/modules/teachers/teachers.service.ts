@@ -106,8 +106,14 @@ export class TeachersService {
     const teacher = await this.prisma.teacher.findUnique({
       where: { id },
       include: {
-        user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true } },
-        assignments: { include: { course: true, section: true } },
+        user: { select: { id: true, username: true, email: true, firstName: true, lastName: true, phone: true, status: true, avatarUrl: true, createdAt: true } },
+        assignments: {
+          where: { isActive: true },
+          include: {
+            course: true,
+            section: { include: { academicYear: true, _count: { select: { enrollments: true } } } },
+          },
+        },
       },
     });
     if (!teacher) throw new NotFoundException('Teacher not found');
@@ -149,14 +155,21 @@ export class TeachersService {
   async getActiveCourses(id: string) {
     return this.prisma.teacherAssignment.findMany({
       where: { teacherId: id, isActive: true },
-      include: { course: true, section: true },
+      include: {
+        course: true,
+        section: { include: { academicYear: true, _count: { select: { enrollments: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
     });
   }
 
   async getCourseHistory(id: string) {
     return this.prisma.teacherAssignment.findMany({
       where: { teacherId: id },
-      include: { course: true, section: true },
+      include: {
+        course: true,
+        section: { include: { academicYear: true, _count: { select: { enrollments: true } } } },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -185,6 +198,33 @@ export class TeachersService {
   async assignCourse(id: string, body: { courseId: string; sectionId: string; academicYearId?: string }) {
     const teacher = await this.prisma.teacher.findUnique({ where: { id } });
     if (!teacher) throw new NotFoundException('Teacher not found');
+    if (!body.courseId || !body.sectionId) {
+      throw new BadRequestException('Curso y sección son obligatorios.');
+    }
+
+    const existing = await this.prisma.teacherAssignment.findUnique({
+      where: {
+        teacherId_courseId_sectionId: {
+          teacherId: id,
+          courseId: body.courseId,
+          sectionId: body.sectionId,
+        },
+      },
+    });
+
+    if (existing) {
+      if (existing.isActive) {
+        throw new ConflictException('Este curso ya está asignado a esa sección.');
+      }
+      return this.prisma.teacherAssignment.update({
+        where: { id: existing.id },
+        data: {
+          isActive: true,
+          academicYearId: body.academicYearId ?? existing.academicYearId,
+        },
+        include: { course: true, section: true },
+      });
+    }
 
     return this.prisma.teacherAssignment.create({
       data: {
@@ -198,9 +238,12 @@ export class TeachersService {
     });
   }
 
-  async removeAssignment(teacherId: string, courseId: string) {
-    const assignment = await this.prisma.teacherAssignment.findFirst({
-      where: { teacherId, courseId, isActive: true },
+  async removeAssignment(teacherId: string, assignmentOrCourseId: string) {
+    const byId = await this.prisma.teacherAssignment.findFirst({
+      where: { teacherId, id: assignmentOrCourseId, isActive: true },
+    });
+    const assignment = byId ?? await this.prisma.teacherAssignment.findFirst({
+      where: { teacherId, courseId: assignmentOrCourseId, isActive: true },
     });
     if (!assignment) throw new NotFoundException('Assignment not found');
 
