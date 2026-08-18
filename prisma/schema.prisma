@@ -657,3 +657,9 @@ model Justification {
 
   attachments FileObject[] @relation("JustificationFiles")
 }
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

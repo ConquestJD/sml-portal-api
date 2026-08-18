@@ -20,6 +20,7 @@ import { AnnouncementsModule } from './modules/announcements/announcements.modul
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
 import { ReportsModule } from './modules/reports/reports.module';
+import { SettingsModule } from './modules/settings/settings.module';
 import { TeacherPortalModule } from './modules/teacher-portal/teacher-portal.module';
 import { StudentPortalModule } from './modules/student-portal/student-portal.module';
 import { ParentPortalModule } from './modules/parent-portal/parent-portal.module';
@@ -52,6 +53,7 @@ import { ParentPortalModule } from './modules/parent-portal/parent-portal.module
     MessagingModule,
     DashboardsModule,
     ReportsModule,
+    SettingsModule,
     TeacherPortalModule,
     StudentPortalModule,
     ParentPortalModule,

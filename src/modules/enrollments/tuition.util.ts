@@ -3,6 +3,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 export const MONTHLY_TUITION_AMOUNT = Number(process.env.MONTHLY_TUITION_AMOUNT || 250);
 export const PENSION_CATEGORY = 'pension';
+export const TUITION_AMOUNT_KEY = 'tuition.monthlyAmount';
+
+export async function resolveMonthlyTuitionAmount(prisma: PrismaService): Promise<number> {
+  const row = await prisma.appSetting.findUnique({ where: { key: TUITION_AMOUNT_KEY } });
+  const n = row ? Number(row.value) : MONTHLY_TUITION_AMOUNT;
+  return Number.isFinite(n) && n >= 1 ? Math.round(n * 100) / 100 : 250;
+}
 
 const MONTH_NAMES = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -132,6 +139,7 @@ export async function ensureMonthlyTuitionForStudents(
   }
 
   const today = startOfToday();
+  const amount = await resolveMonthlyTuitionAmount(prisma);
   const toCreate: Prisma.PaymentCreateManyInput[] = [];
 
   for (const enrollment of enrollments) {
@@ -144,7 +152,7 @@ export async function ensureMonthlyTuitionForStudents(
       toCreate.push({
         studentId: enrollment.studentId,
         parentId: parentByStudent.get(enrollment.studentId) ?? null,
-        amount: MONTHLY_TUITION_AMOUNT,
+        amount,
         currency: 'PEN',
         category: PENSION_CATEGORY,
         description: pensionLabel(monthStart),
