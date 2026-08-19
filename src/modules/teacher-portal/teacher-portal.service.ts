@@ -626,6 +626,201 @@ export class TeacherPortalService {
     return this.prisma.grade.update({ where: { id: gradeId }, data });
   }
 
+  async saveGradesBulk(
+    userId: string,
+    assignmentId: string,
+    data: { periodId: string; records: { studentId: string; score: number; notes?: string }[] },
+  ) {
+    const teacher = await this.getTeacherByUserId(userId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
+    const periodId = String(data?.periodId ?? '').trim();
+    if (!periodId) throw new BadRequestException('Falta el bimestre.');
+    await this.assertPeriodInAssignment(assignment, periodId);
+
+    const records = Array.isArray(data?.records) ? data.records : [];
+    if (!records.length) throw new BadRequestException('No hay notas para guardar.');
+
+    await this.prisma.$transaction(
+      records.map((row) => {
+        const studentId = String(row?.studentId ?? '').trim();
+        if (!studentId) throw new BadRequestException('Falta el estudiante.');
+        const score = this.parseVigesimal(row?.score, 20);
+        if (score == null) throw new BadRequestException('La nota debe estar entre 0 y 20.');
+        return this.prisma.grade.upsert({
+          where: {
+            teacherAssignmentId_studentId_periodId: {
+              teacherAssignmentId: assignmentId,
+              studentId,
+              periodId,
+            },
+          },
+          create: {
+            teacherAssignmentId: assignmentId,
+            studentId,
+            periodId,
+            score,
+            notes: row?.notes,
+          },
+          update: { score, notes: row?.notes },
+        });
+      }),
+    );
+
+    return this.getGrades(userId, assignmentId);
+  }
+
+  // ── EXAMS ─────────────────────────────────────────────────────────────────
+
+  async getExams(userId: string, assignmentId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const exams = await this.prisma.exam.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      include: {
+        period: { select: { id: true, name: true, order: true } },
+        _count: { select: { scores: true } },
+      },
+      orderBy: { examDate: 'desc' },
+    });
+
+    return exams.map((exam) => this.mapExamForApi(exam));
+  }
+
+  async getExam(userId: string, assignmentId: string, examId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const exam = await this.prisma.exam.findFirst({
+      where: { id: examId, teacherAssignmentId: assignmentId },
+      include: {
+        period: { select: { id: true, name: true, order: true } },
+        scores: {
+          include: {
+            student: {
+              include: { user: { select: { firstName: true, lastName: true } } },
+            },
+          },
+          orderBy: { student: { user: { lastName: 'asc' } } },
+        },
+      },
+    });
+    if (!exam) throw new NotFoundException('Examen no encontrado');
+    return this.mapExamForApi(exam);
+  }
+
+  async createExam(userId: string, assignmentId: string, data: any) {
+    const teacher = await this.getTeacherByUserId(userId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
+
+    const title = String(data?.title ?? '').trim();
+    if (!title) throw new BadRequestException('El título es obligatorio.');
+    const examDate = this.parseExamDate(data?.examDate);
+    const maxScore = this.parseVigesimal(data?.maxScore ?? 20, 20) ?? 20;
+    const periodId = await this.optionalPeriodId(assignment, data?.periodId);
+
+    const exam = await this.prisma.exam.create({
+      data: {
+        teacherAssignmentId: assignmentId,
+        teacherId: teacher.id,
+        title,
+        description:
+          data?.description != null && String(data.description).trim() !== ''
+            ? String(data.description)
+            : undefined,
+        examDate,
+        maxScore,
+        periodId,
+      },
+      include: { period: { select: { id: true, name: true, order: true } }, _count: { select: { scores: true } } },
+    });
+    return this.mapExamForApi(exam);
+  }
+
+  async updateExam(userId: string, assignmentId: string, examId: string, data: any) {
+    const teacher = await this.getTeacherByUserId(userId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
+
+    const existing = await this.prisma.exam.findFirst({
+      where: { id: examId, teacherAssignmentId: assignmentId },
+    });
+    if (!existing) throw new NotFoundException('Examen no encontrado');
+
+    const payload: Prisma.ExamUncheckedUpdateInput = {};
+    if (data?.title !== undefined) {
+      const title = String(data.title).trim();
+      if (!title) throw new BadRequestException('El título es obligatorio.');
+      payload.title = title;
+    }
+    if (data?.description !== undefined) {
+      payload.description = String(data.description).trim() === '' ? null : String(data.description);
+    }
+    if (data?.examDate !== undefined && data.examDate !== null && String(data.examDate).trim() !== '') {
+      payload.examDate = this.parseExamDate(data.examDate);
+    }
+    if (data?.maxScore !== undefined && data.maxScore !== null && data.maxScore !== '') {
+      payload.maxScore = this.parseVigesimal(data.maxScore, 20) ?? existing.maxScore;
+    }
+    if (data?.periodId !== undefined) {
+      payload.periodId = await this.optionalPeriodId(assignment, data.periodId);
+    }
+
+    const exam = await this.prisma.exam.update({
+      where: { id: examId },
+      data: payload,
+      include: { period: { select: { id: true, name: true, order: true } }, _count: { select: { scores: true } } },
+    });
+    return this.mapExamForApi(exam);
+  }
+
+  async deleteExam(userId: string, assignmentId: string, examId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const existing = await this.prisma.exam.findFirst({
+      where: { id: examId, teacherAssignmentId: assignmentId },
+    });
+    if (!existing) throw new NotFoundException('Examen no encontrado');
+    await this.prisma.exam.delete({ where: { id: examId } });
+    return { deleted: true };
+  }
+
+  async saveExamScores(
+    userId: string,
+    assignmentId: string,
+    examId: string,
+    data: { records: { studentId: string; score: number; notes?: string }[] },
+  ) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const exam = await this.prisma.exam.findFirst({
+      where: { id: examId, teacherAssignmentId: assignmentId },
+    });
+    if (!exam) throw new NotFoundException('Examen no encontrado');
+
+    const records = Array.isArray(data?.records) ? data.records : [];
+    if (!records.length) throw new BadRequestException('No hay notas para guardar.');
+
+    await this.prisma.$transaction(
+      records.map((row) => {
+        const studentId = String(row?.studentId ?? '').trim();
+        if (!studentId) throw new BadRequestException('Falta el estudiante.');
+        const score = this.parseVigesimal(row?.score, exam.maxScore);
+        if (score == null) {
+          throw new BadRequestException(`La nota debe estar entre 0 y ${exam.maxScore}.`);
+        }
+        return this.prisma.examScore.upsert({
+          where: { examId_studentId: { examId, studentId } },
+          create: { examId, studentId, score, notes: row?.notes },
+          update: { score, notes: row?.notes },
+        });
+      }),
+    );
+
+    return this.getExam(userId, assignmentId, examId);
+  }
+
   // ── MATERIALS ─────────────────────────────────────────────────────────────
 
   async getMaterials(userId: string, assignmentId: string) {
@@ -850,6 +1045,54 @@ export class TeacherPortalService {
       default:
         return 'archivo';
     }
+  }
+
+  private parseVigesimal(raw: unknown, max = 20): number | null {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+    const n = Number(String(raw).replace(',', '.'));
+    if (!Number.isFinite(n)) throw new BadRequestException('La nota no es válida.');
+    if (n < 0 || n > max) throw new BadRequestException(`La nota debe estar entre 0 y ${max}.`);
+    return Math.round(n * 10) / 10;
+  }
+
+  private parseExamDate(raw: unknown): Date {
+    const d = new Date(String(raw ?? ''));
+    if (Number.isNaN(d.getTime())) throw new BadRequestException('La fecha del examen no es válida.');
+    return d;
+  }
+
+  private async assertPeriodInAssignment(
+    assignment: { academicYearId?: string | null; section?: { academicYearId?: string | null } | null },
+    periodId: string,
+  ) {
+    const academicYearId = assignment.academicYearId ?? assignment.section?.academicYearId;
+    const period = await this.prisma.period.findFirst({
+      where: academicYearId ? { id: periodId, academicYearId } : { id: periodId },
+    });
+    if (!period) throw new BadRequestException('El bimestre no pertenece a este año lectivo.');
+    return period;
+  }
+
+  private async optionalPeriodId(
+    assignment: { academicYearId?: string | null; section?: { academicYearId?: string | null } | null },
+    raw: unknown,
+  ): Promise<string | null> {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+    const period = await this.assertPeriodInAssignment(assignment, String(raw).trim());
+    return period.id;
+  }
+
+  private mapExamForApi<T extends Record<string, unknown>>(exam: T) {
+    const rawCount = exam._count as { scores?: number } | undefined;
+    const scores = exam.scores as Array<{ score?: number | null }> | undefined;
+    const scoresCount =
+      typeof rawCount?.scores === 'number'
+        ? rawCount.scores
+        : Array.isArray(scores)
+          ? scores.length
+          : 0;
+    const { _count, ...rest } = exam as Record<string, unknown>;
+    return { ...rest, scoresCount };
   }
 
   private parseMaxSubmissions(raw: unknown): number {

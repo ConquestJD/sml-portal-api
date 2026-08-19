@@ -272,6 +272,68 @@ export class TeacherPortalController {
     return this.service.updateGrade(user.sub, courseId, gradeId, body);
   }
 
+  @Post('courses/:courseId/grades/bulk')
+  @ApiOperation({ summary: 'Registrar notas de un bimestre en lote' })
+  saveGradesBulk(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+    return this.service.saveGradesBulk(user.sub, courseId, body);
+  }
+
+  // ── EXAMS ──────────────────────────────────────────────────────────────────
+
+  @Get('courses/:courseId/exams')
+  @ApiOperation({ summary: 'Listar exámenes del curso' })
+  getExams(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getExams(user.sub, courseId);
+  }
+
+  @Get('courses/:courseId/exams/:examId')
+  @ApiOperation({ summary: 'Detalle de un examen' })
+  getExam(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('examId') examId: string,
+  ) {
+    return this.service.getExam(user.sub, courseId, examId);
+  }
+
+  @Post('courses/:courseId/exams')
+  @ApiOperation({ summary: 'Crear examen' })
+  createExam(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+    return this.service.createExam(user.sub, courseId, body);
+  }
+
+  @Put('courses/:courseId/exams/:examId')
+  @ApiOperation({ summary: 'Actualizar examen' })
+  updateExam(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('examId') examId: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateExam(user.sub, courseId, examId, body);
+  }
+
+  @Delete('courses/:courseId/exams/:examId')
+  @ApiOperation({ summary: 'Eliminar examen' })
+  deleteExam(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('examId') examId: string,
+  ) {
+    return this.service.deleteExam(user.sub, courseId, examId);
+  }
+
+  @Post('courses/:courseId/exams/:examId/scores')
+  @ApiOperation({ summary: 'Guardar notas de un examen' })
+  saveExamScores(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('examId') examId: string,
+    @Body() body: any,
+  ) {
+    return this.service.saveExamScores(user.sub, courseId, examId, body);
+  }
+
   // ── MATERIALS ──────────────────────────────────────────────────────────────
 
   @Get('courses/:courseId/materials')

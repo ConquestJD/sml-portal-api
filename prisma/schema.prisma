@@ -113,6 +113,7 @@ model Period {
   createdAt      DateTime     @default(now())
 
   grades Grade[]
+  exams  Exam[]
 }
 
 model Section {
@@ -167,6 +168,7 @@ model Student {
   submissions    Submission[]
   attendances    Attendance[]
   grades         Grade[]
+  examScores     ExamScore[]
   documents      FileObject[]    @relation("StudentDocuments")
   justifications Justification[]
   payments       Payment[]
@@ -225,6 +227,7 @@ model Teacher {
 
   assignments  TeacherAssignment[]
   tasks        Task[]
+  exams        Exam[]
   materials    Material[]
   attendances  Attendance[]            @relation("TeacherAttendance")
   participants ConversationParticipant[]
@@ -272,6 +275,7 @@ model TeacherAssignment {
   updatedAt      DateTime @updatedAt
 
   tasks         Task[]
+  exams         Exam[]
   announcements Announcement[]
   attendances   Attendance[]
   grades        Grade[]
@@ -446,6 +450,46 @@ model Grade {
   updatedAt           DateTime          @updatedAt
 
   @@unique([teacherAssignmentId, studentId, periodId])
+  @@index([studentId])
+}
+
+// ─────────────────────────────────────────────
+// EXAMS
+// ─────────────────────────────────────────────
+
+model Exam {
+  id                  String            @id @default(cuid())
+  teacherAssignmentId String
+  teacherAssignment   TeacherAssignment @relation(fields: [teacherAssignmentId], references: [id])
+  teacherId           String
+  teacher             Teacher           @relation(fields: [teacherId], references: [id])
+  periodId            String?
+  period              Period?           @relation(fields: [periodId], references: [id])
+  title               String
+  description         String?
+  examDate            DateTime
+  maxScore            Float             @default(20)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  scores ExamScore[]
+
+  @@index([teacherAssignmentId])
+  @@index([periodId])
+}
+
+model ExamScore {
+  id        String   @id @default(cuid())
+  examId    String
+  exam      Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id])
+  score     Float
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([examId, studentId])
   @@index([studentId])
 }
 
