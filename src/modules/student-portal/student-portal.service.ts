@@ -45,6 +45,255 @@ export class StudentPortalService {
     return { student, visibleWhere };
   }
 
+  async getActivity(userId: string, assignmentId?: string) {
+    const { student, visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) return [];
+
+    const assignments = await this.prisma.teacherAssignment.findMany({
+      where: assignmentId ? { AND: [visibleWhere, { id: assignmentId }] } : visibleWhere,
+      select: {
+        id: true,
+        course: { select: { name: true, grade: true, level: true } },
+        teacher: { include: { user: { select: { firstName: true, lastName: true } } } },
+      },
+    });
+    const ids = assignments.map((a) => a.id);
+    if (!ids.length) return [];
+
+    const ctx = new Map(
+      assignments.map((a) => {
+        const name = a.course?.name ?? 'Curso';
+        const meta = [a.course?.grade, a.course?.level].filter(Boolean).join(' · ');
+        const actor = `${a.teacher?.user?.firstName ?? ''} ${a.teacher?.user?.lastName ?? ''}`.trim() || 'Docente';
+        return [a.id, { courseId: a.id, courseName: name, courseMeta: meta, actor }] as const;
+      }),
+    );
+
+    const since = new Date();
+    since.setDate(since.getDate() - 45);
+
+    const [tasks, materials, announcements, exams, submissions, periodGrades, examScores] =
+      await Promise.all([
+        this.prisma.task.findMany({
+          where: {
+            teacherAssignmentId: { in: ids },
+            createdAt: { gte: since },
+            status: 'PUBLISHED',
+          },
+          select: { id: true, title: true, createdAt: true, teacherAssignmentId: true, maxScore: true },
+          orderBy: { createdAt: 'desc' },
+          take: 40,
+        }),
+        this.prisma.material.findMany({
+          where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+          select: {
+            id: true,
+            title: true,
+            createdAt: true,
+            teacherAssignmentId: true,
+            _count: { select: { files: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 40,
+        }),
+        this.prisma.announcement.findMany({
+          where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+          select: {
+            id: true,
+            title: true,
+            createdAt: true,
+            publishedAt: true,
+            teacherAssignmentId: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        }),
+        this.prisma.exam.findMany({
+          where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+          select: {
+            id: true,
+            title: true,
+            createdAt: true,
+            examDate: true,
+            maxScore: true,
+            teacherAssignmentId: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        }),
+        this.prisma.submission.findMany({
+          where: {
+            studentId: student.id,
+            status: 'GRADED',
+            gradedAt: { gte: since },
+            task: { teacherAssignmentId: { in: ids } },
+          },
+          include: {
+            task: { select: { id: true, title: true, maxScore: true, teacherAssignmentId: true } },
+          },
+          orderBy: { gradedAt: 'desc' },
+          take: 40,
+        }),
+        this.prisma.grade.findMany({
+          where: {
+            studentId: student.id,
+            teacherAssignmentId: { in: ids },
+            updatedAt: { gte: since },
+          },
+          include: { period: { select: { name: true } } },
+          orderBy: { updatedAt: 'desc' },
+          take: 30,
+        }),
+        this.prisma.examScore.findMany({
+          where: {
+            studentId: student.id,
+            updatedAt: { gte: since },
+            exam: { teacherAssignmentId: { in: ids } },
+          },
+          include: {
+            exam: {
+              select: { id: true, title: true, maxScore: true, teacherAssignmentId: true },
+            },
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 30,
+        }),
+      ]);
+
+    type Item = {
+      id: string;
+      kind: 'task' | 'material' | 'announcement' | 'exam' | 'graded' | 'period-grade' | 'exam-grade';
+      at: Date;
+      actor: string;
+      headline: string;
+      detail?: string;
+      courseId: string;
+      courseName: string;
+      courseMeta: string;
+      taskId?: string;
+      examId?: string;
+      materialId?: string;
+      announcementId?: string;
+      score?: number | null;
+      maxScore?: number;
+    };
+
+    const items: Item[] = [];
+    const courseOf = (assignmentKey: string | null | undefined) =>
+      ctx.get(assignmentKey ?? '') ?? {
+        courseId: assignmentKey ?? '',
+        courseName: 'Curso',
+        courseMeta: '',
+        actor: 'Docente',
+      };
+
+    for (const t of tasks) {
+      const place = courseOf(t.teacherAssignmentId);
+      items.push({
+        id: `task-${t.id}`,
+        kind: 'task',
+        at: t.createdAt,
+        actor: place.actor,
+        headline: `${place.actor} publicó la tarea «${t.title}»`,
+        ...place,
+        taskId: t.id,
+      });
+    }
+
+    for (const m of materials) {
+      const place = courseOf(m.teacherAssignmentId);
+      const title = m.title.replace(/^\u2060+/, '').trim() || 'Material';
+      const n = m._count.files;
+      items.push({
+        id: `mat-${m.id}`,
+        kind: 'material',
+        at: m.createdAt,
+        actor: place.actor,
+        headline: `${place.actor} subió material «${title}»`,
+        detail: n ? `${n} ${n === 1 ? 'archivo' : 'archivos'}` : undefined,
+        ...place,
+        materialId: m.id,
+      });
+    }
+
+    for (const a of announcements) {
+      const place = courseOf(a.teacherAssignmentId);
+      items.push({
+        id: `ann-${a.id}`,
+        kind: 'announcement',
+        at: a.publishedAt ?? a.createdAt,
+        actor: place.actor,
+        headline: `${place.actor} publicó el comunicado «${a.title}»`,
+        ...place,
+        announcementId: a.id,
+      });
+    }
+
+    for (const e of exams) {
+      const place = courseOf(e.teacherAssignmentId);
+      items.push({
+        id: `exam-${e.id}`,
+        kind: 'exam',
+        at: e.createdAt,
+        actor: place.actor,
+        headline: `${place.actor} programó el examen «${e.title}»`,
+        ...place,
+        examId: e.id,
+        maxScore: e.maxScore,
+      });
+    }
+
+    for (const s of submissions) {
+      const place = courseOf(s.task.teacherAssignmentId);
+      items.push({
+        id: `grade-${s.id}`,
+        kind: 'graded',
+        at: s.gradedAt ?? s.updatedAt,
+        actor: place.actor,
+        headline: `Calificaron la tarea «${s.task.title}»`,
+        detail: s.feedback?.trim() || undefined,
+        ...place,
+        taskId: s.task.id,
+        score: s.score,
+        maxScore: s.task.maxScore,
+      });
+    }
+
+    for (const g of periodGrades) {
+      const place = courseOf(g.teacherAssignmentId);
+      const periodName = g.period?.name?.trim() || 'el período';
+      items.push({
+        id: `period-${g.id}`,
+        kind: 'period-grade',
+        at: g.updatedAt,
+        actor: place.actor,
+        headline: `Publicaron la nota de ${periodName}`,
+        ...place,
+        score: g.score,
+        maxScore: 20,
+      });
+    }
+
+    for (const row of examScores) {
+      const place = courseOf(row.exam.teacherAssignmentId);
+      items.push({
+        id: `examgrade-${row.id}`,
+        kind: 'exam-grade',
+        at: row.updatedAt,
+        actor: place.actor,
+        headline: `Calificaron el examen «${row.exam.title}»`,
+        detail: row.notes?.trim() || undefined,
+        ...place,
+        examId: row.exam.id,
+        score: row.score,
+        maxScore: row.exam.maxScore,
+      });
+    }
+
+    items.sort((a, b) => b.at.getTime() - a.at.getTime());
+    return items.slice(0, 80).map((item) => ({ ...item, at: item.at.toISOString() }));
+  }
+
   // ── COURSES ───────────────────────────────────────────────────────────────
 
   async getCourses(userId: string, query: { search?: string; period?: string }) {

@@ -102,7 +102,17 @@ export class ParentPortalService {
 
     return this.prisma.teacherAssignment.findFirst({
       where: { AND: [{ id: assignmentId }, visibleWhere] },
-      include: { course: true, teacher: { include: { user: true } } },
+      include: {
+        course: true,
+        teacher: { include: { user: true } },
+        section: {
+          select: {
+            grade: true,
+            level: true,
+            academicYear: { select: { name: true } },
+          },
+        },
+      },
     });
   }
 

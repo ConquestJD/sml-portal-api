@@ -29,6 +29,12 @@ const MULTER_OPTS = { limits: { fileSize: 50 * 1024 * 1024 } };
 export class StudentPortalController {
   constructor(private readonly service: StudentPortalService) {}
 
+  @Get('activity')
+  @ApiOperation({ summary: 'Línea de tiempo de actividad de mis cursos' })
+  getActivity(@CurrentUser() user: JwtPayload, @Query('courseId') courseId?: string) {
+    return this.service.getActivity(user.sub, courseId);
+  }
+
   // ── COURSES ────────────────────────────────────────────────────────────────
 
   @Get('courses')
