@@ -61,6 +61,12 @@ export class StudentPortalController {
     return this.service.getCourseGrades(user.sub, courseId);
   }
 
+  @Get('courses/:courseId/materials')
+  @ApiOperation({ summary: 'Archivo del curso (bimestres y materiales)' })
+  getCourseMaterials(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getCourseMaterials(user.sub, courseId);
+  }
+
   @Get('courses/:courseId/materials/:fileId/download')
   @ApiOperation({ summary: 'Descargar archivo de material del curso (id del archivo)' })
   async downloadCourseMaterial(

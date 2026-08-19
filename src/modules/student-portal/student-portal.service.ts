@@ -95,6 +95,38 @@ export class StudentPortalService {
     return buildPortalCourseUnitsView(assignment.course.units, materials, assignmentId);
   }
 
+  async getCourseMaterials(userId: string, assignmentId: string) {
+    await this.assertAssignmentAccess(userId, assignmentId);
+    const assignment = await this.prisma.teacherAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        academicYearId: true,
+        section: { select: { academicYearId: true } },
+      },
+    });
+    if (!assignment) throw new NotFoundException('Course not found');
+
+    const academicYearId = assignment.academicYearId ?? assignment.section?.academicYearId;
+    const periods = academicYearId
+      ? await this.prisma.period.findMany({
+          where: { academicYearId },
+          orderBy: { order: 'asc' },
+          select: { id: true, name: true, order: true },
+        })
+      : [];
+
+    const materials = await this.prisma.material.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      include: {
+        files: true,
+        period: { select: { id: true, name: true, order: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return { periods, materials };
+  }
+
   async getCourseTasks(userId: string, assignmentId: string) {
     const { student } = await this.assertAssignmentAccess(userId, assignmentId);
     const tasks = await this.prisma.task.findMany({
