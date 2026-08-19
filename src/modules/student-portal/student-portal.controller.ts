@@ -61,6 +61,18 @@ export class StudentPortalController {
     return this.service.getCourseGrades(user.sub, courseId);
   }
 
+  @Get('courses/:courseId/exams')
+  @ApiOperation({ summary: 'Exámenes del curso (con mi nota)' })
+  getCourseExams(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getCourseExams(user.sub, courseId);
+  }
+
+  @Get('exams')
+  @ApiOperation({ summary: 'Todos mis exámenes' })
+  getExams(@CurrentUser() user: JwtPayload) {
+    return this.service.getExams(user.sub);
+  }
+
   @Get('courses/:courseId/materials')
   @ApiOperation({ summary: 'Archivo del curso (bimestres y materiales)' })
   getCourseMaterials(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {

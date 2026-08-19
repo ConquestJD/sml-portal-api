@@ -149,6 +149,66 @@ export class StudentPortalService {
     });
   }
 
+  private mapStudentExam(
+    exam: {
+      id: string;
+      title: string;
+      examDate: Date;
+      maxScore: number;
+      periodId: string | null;
+      period: { id: string; name: string; order: number } | null;
+      scores: { score: number; notes: string | null }[];
+      teacherAssignment?: { course?: { name?: string } | null } | null;
+    },
+  ) {
+    const mine = exam.scores[0];
+    return {
+      id: exam.id,
+      title: exam.title,
+      examDate: exam.examDate,
+      maxScore: exam.maxScore,
+      periodId: exam.periodId,
+      period: exam.period,
+      score: mine?.score ?? null,
+      notes: mine?.notes ?? null,
+      course: exam.teacherAssignment?.course?.name
+        ? { name: exam.teacherAssignment.course.name }
+        : undefined,
+    };
+  }
+
+  async getCourseExams(userId: string, assignmentId: string) {
+    const { student } = await this.assertAssignmentAccess(userId, assignmentId);
+    const exams = await this.prisma.exam.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      include: {
+        period: { select: { id: true, name: true, order: true } },
+        scores: { where: { studentId: student.id }, take: 1 },
+      },
+      orderBy: { examDate: 'desc' },
+    });
+    return exams.map((exam) => this.mapStudentExam(exam));
+  }
+
+  async getExams(userId: string) {
+    const { student, visibleWhere } = await this.getStudentPortalContext(userId);
+    if (!visibleWhere) return [];
+    const assignmentIds = await this.prisma.teacherAssignment
+      .findMany({ where: visibleWhere, select: { id: true } })
+      .then((rows) => rows.map((x) => x.id));
+    if (!assignmentIds.length) return [];
+    const exams = await this.prisma.exam.findMany({
+      where: { teacherAssignmentId: { in: assignmentIds } },
+      include: {
+        period: { select: { id: true, name: true, order: true } },
+        scores: { where: { studentId: student.id }, take: 1 },
+        teacherAssignment: { include: { course: { select: { name: true } } } },
+      },
+      orderBy: { examDate: 'desc' },
+    });
+    return exams.map((exam) => this.mapStudentExam(exam));
+  }
+
   /** `fileId` = id de `FileObject` ligado al material (el listado de unidades expone ese id). */
   async downloadCourseMaterial(userId: string, assignmentId: string, fileId: string): Promise<string> {
     await this.assertAssignmentAccess(userId, assignmentId);
