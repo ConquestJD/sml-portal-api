@@ -144,6 +144,43 @@ export class ParentPortalService {
     return buildPortalCourseUnitsView(assignment.course.units, materials, assignmentId);
   }
 
+  async getChildCourseMaterials(userId: string, childId: string, assignmentId: string) {
+    const parent = await this.getParentByUserId(userId);
+    await this.validateChildAccess(parent.id, childId);
+
+    const visibleWhere = await this.getChildVisibleAssignmentsWhere(childId);
+    if (!visibleWhere) return { periods: [], materials: [] };
+
+    const assignment = await this.prisma.teacherAssignment.findFirst({
+      where: { AND: [{ id: assignmentId }, visibleWhere] },
+      select: {
+        academicYearId: true,
+        section: { select: { academicYearId: true } },
+      },
+    });
+    if (!assignment) return { periods: [], materials: [] };
+
+    const academicYearId = assignment.academicYearId ?? assignment.section?.academicYearId;
+    const periods = academicYearId
+      ? await this.prisma.period.findMany({
+          where: { academicYearId },
+          orderBy: { order: 'asc' },
+          select: { id: true, name: true, order: true },
+        })
+      : [];
+
+    const materials = await this.prisma.material.findMany({
+      where: { teacherAssignmentId: assignmentId },
+      include: {
+        files: true,
+        period: { select: { id: true, name: true, order: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return { periods, materials };
+  }
+
   async downloadChildCourseMaterial(
     userId: string,
     childId: string,

@@ -57,6 +57,16 @@ export class ParentPortalController {
     return this.service.getChildCourseUnits(user.sub, childId, courseId);
   }
 
+  @Get('children/:childId/courses/:courseId/materials')
+  @ApiOperation({ summary: 'Archivo del curso de mi hijo (bimestres y materiales)' })
+  getChildCourseMaterials(
+    @CurrentUser() user: JwtPayload,
+    @Param('childId') childId: string,
+    @Param('courseId') courseId: string,
+  ) {
+    return this.service.getChildCourseMaterials(user.sub, childId, courseId);
+  }
+
   @Get('children/:childId/courses/:courseId/materials/:fileId/download')
   @ApiOperation({ summary: 'Descargar archivo de material del curso del hijo' })
   async downloadChildCourseMaterial(
