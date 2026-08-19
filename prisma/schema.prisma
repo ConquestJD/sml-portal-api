@@ -114,6 +114,7 @@ model Period {
 
   grades Grade[]
   exams  Exam[]
+  materials Material[]
 }
 
 model Section {
@@ -505,6 +506,8 @@ model Material {
   teacher             Teacher           @relation(fields: [teacherId], references: [id])
   unitId              String?
   unit                Unit?             @relation(fields: [unitId], references: [id])
+  periodId            String?
+  period              Period?           @relation(fields: [periodId], references: [id])
   title               String
   description         String?
   createdAt           DateTime          @default(now())
@@ -513,6 +516,7 @@ model Material {
   files FileObject[] @relation("MaterialFiles")
 
   @@index([teacherAssignmentId])
+  @@index([periodId])
 }
 
 // ─────────────────────────────────────────────

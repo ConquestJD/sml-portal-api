@@ -829,33 +829,68 @@ export class TeacherPortalService {
 
     return this.prisma.material.findMany({
       where: { teacherAssignmentId: assignmentId },
-      include: { unit: true, files: true },
+      include: { unit: true, files: true, period: { select: { id: true, name: true, order: true } } },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   async createMaterial(userId: string, assignmentId: string, data: any, files?: Express.Multer.File[]) {
     const teacher = await this.getTeacherByUserId(userId);
-    await this.validateAssignment(teacher.id, assignmentId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
+    const title =
+      String(data?.title ?? '').trim() ||
+      files?.find((f) => f?.originalname)?.originalname ||
+      'Material';
+    const description =
+      data?.description != null && String(data.description).trim() !== ''
+        ? String(data.description)
+        : undefined;
+    const periodId = await this.optionalPeriodId(assignment, data?.periodId);
 
     const material = await this.prisma.material.create({
-      data: { ...data, teacherAssignmentId: assignmentId, teacherId: teacher.id },
+      data: {
+        title,
+        description,
+        periodId,
+        teacherAssignmentId: assignmentId,
+        teacherId: teacher.id,
+      },
     });
 
     if (files?.length) {
       await this.filesService.uploadMany(files, `materials/${material.id}`, userId, 'material', material.id);
     }
 
-    return this.prisma.material.findUnique({ where: { id: material.id }, include: { files: true, unit: true } });
+    return this.prisma.material.findUnique({
+      where: { id: material.id },
+      include: { files: true, unit: true, period: { select: { id: true, name: true, order: true } } },
+    });
   }
 
   async updateMaterial(userId: string, assignmentId: string, materialId: string, data: any) {
     const teacher = await this.getTeacherByUserId(userId);
-    await this.validateAssignment(teacher.id, assignmentId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
 
     const material = await this.prisma.material.findFirst({ where: { id: materialId, teacherAssignmentId: assignmentId } });
     if (!material) throw new NotFoundException('Material not found');
-    return this.prisma.material.update({ where: { id: materialId }, data });
+
+    const payload: Prisma.MaterialUncheckedUpdateInput = {};
+    if (data?.title !== undefined) {
+      const title = String(data.title).trim();
+      if (title) payload.title = title;
+    }
+    if (data?.description !== undefined) {
+      payload.description = String(data.description).trim() === '' ? null : String(data.description);
+    }
+    if (data?.periodId !== undefined) {
+      payload.periodId = await this.optionalPeriodId(assignment, data.periodId);
+    }
+
+    return this.prisma.material.update({
+      where: { id: materialId },
+      data: payload,
+      include: { files: true, unit: true, period: { select: { id: true, name: true, order: true } } },
+    });
   }
 
   async deleteMaterial(userId: string, assignmentId: string, materialId: string) {
