@@ -56,6 +56,18 @@ export class TeacherPortalService {
     return this.validateAssignment(teacher.id, assignmentId);
   }
 
+  async getCoursePeriods(userId: string, assignmentId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    const assignment = await this.validateAssignment(teacher.id, assignmentId);
+    const academicYearId = assignment.academicYearId ?? assignment.section?.academicYearId;
+    if (!academicYearId) return [];
+    return this.prisma.period.findMany({
+      where: { academicYearId },
+      orderBy: { order: 'asc' },
+      select: { id: true, name: true, order: true, startDate: true, endDate: true },
+    });
+  }
+
   async getCourseStudents(
     userId: string,
     assignmentId: string,

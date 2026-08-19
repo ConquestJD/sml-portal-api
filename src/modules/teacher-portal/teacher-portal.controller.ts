@@ -50,6 +50,12 @@ export class TeacherPortalController {
     return this.service.getCourse(user.sub, courseId);
   }
 
+  @Get('courses/:courseId/periods')
+  @ApiOperation({ summary: 'Periodos del año lectivo de la asignación' })
+  getCoursePeriods(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
+    return this.service.getCoursePeriods(user.sub, courseId);
+  }
+
   @Get('courses/:courseId/students')
   @ApiOperation({
     summary: 'Estudiantes del curso',
