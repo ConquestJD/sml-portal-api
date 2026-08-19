@@ -51,6 +51,192 @@ export class TeacherPortalService {
     });
   }
 
+  async getActivity(userId: string, assignmentId?: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    const assignments = await this.prisma.teacherAssignment.findMany({
+      where: {
+        teacherId: teacher.id,
+        isActive: true,
+        ...(assignmentId ? { id: assignmentId } : {}),
+      },
+      select: {
+        id: true,
+        course: { select: { name: true, grade: true, level: true } },
+      },
+    });
+    const ids = assignments.map((a) => a.id);
+    if (!ids.length) return [];
+
+    const ctx = new Map(
+      assignments.map((a) => {
+        const name = a.course?.name ?? 'Curso';
+        const meta = [a.course?.grade, a.course?.level].filter(Boolean).join(' · ');
+        return [a.id, { courseId: a.id, courseName: name, courseMeta: meta }] as const;
+      }),
+    );
+
+    const since = new Date();
+    since.setDate(since.getDate() - 45);
+
+    const [submissions, tasks, materials, announcements, exams] = await Promise.all([
+      this.prisma.submission.findMany({
+        where: {
+          task: { teacherAssignmentId: { in: ids } },
+          OR: [{ submittedAt: { gte: since } }, { gradedAt: { gte: since } }],
+        },
+        include: {
+          student: { include: { user: { select: { firstName: true, lastName: true } } } },
+          task: { select: { id: true, title: true, teacherAssignmentId: true } },
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 80,
+      }),
+      this.prisma.task.findMany({
+        where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+        select: { id: true, title: true, createdAt: true, teacherAssignmentId: true },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.material.findMany({
+        where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+        select: {
+          id: true,
+          title: true,
+          createdAt: true,
+          teacherAssignmentId: true,
+          _count: { select: { files: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.announcement.findMany({
+        where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+        select: { id: true, title: true, createdAt: true, publishedAt: true, teacherAssignmentId: true },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.exam.findMany({
+        where: { teacherAssignmentId: { in: ids }, createdAt: { gte: since } },
+        select: { id: true, title: true, createdAt: true, examDate: true, teacherAssignmentId: true },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+    ]);
+
+    type Item = {
+      id: string;
+      kind: 'submission' | 'late' | 'graded' | 'task' | 'material' | 'announcement' | 'exam';
+      at: Date;
+      actor: string;
+      headline: string;
+      detail?: string;
+      courseId: string;
+      courseName: string;
+      courseMeta: string;
+      taskId?: string;
+      examId?: string;
+      materialId?: string;
+      announcementId?: string;
+      studentId?: string;
+    };
+
+    const items: Item[] = [];
+    const courseOf = (assignmentKey: string | null | undefined) =>
+      ctx.get(assignmentKey ?? '') ?? { courseId: assignmentKey ?? '', courseName: 'Curso', courseMeta: '' };
+
+    for (const s of submissions) {
+      const studentName = `${s.student.user.firstName} ${s.student.user.lastName}`.trim();
+      const place = courseOf(s.task.teacherAssignmentId);
+      if (s.submittedAt && s.submittedAt >= since) {
+        const late = s.status === 'LATE';
+        items.push({
+          id: `sub-${s.id}`,
+          kind: late ? 'late' : 'submission',
+          at: s.submittedAt,
+          actor: studentName,
+          headline: late
+            ? `${studentName} entregó tarde «${s.task.title}»`
+            : `${studentName} entregó «${s.task.title}»`,
+          detail: late ? 'Entrega fuera de plazo' : 'Nueva entrega',
+          ...place,
+          taskId: s.task.id,
+          studentId: s.studentId,
+        });
+      }
+      if (s.gradedAt && s.gradedAt >= since && s.status === 'GRADED') {
+        items.push({
+          id: `grade-${s.id}`,
+          kind: 'graded',
+          at: s.gradedAt,
+          actor: studentName,
+          headline: `Calificaste a ${studentName} en «${s.task.title}»`,
+          detail: s.score != null ? `Nota ${s.score}` : undefined,
+          ...place,
+          taskId: s.task.id,
+          studentId: s.studentId,
+        });
+      }
+    }
+
+    for (const t of tasks) {
+      const place = courseOf(t.teacherAssignmentId);
+      items.push({
+        id: `task-${t.id}`,
+        kind: 'task',
+        at: t.createdAt,
+        actor: 'Tú',
+        headline: `Publicaste la tarea «${t.title}»`,
+        ...place,
+        taskId: t.id,
+      });
+    }
+
+    for (const m of materials) {
+      const place = courseOf(m.teacherAssignmentId);
+      const title = m.title.replace(/^\u2060+/, '').trim() || 'Material';
+      const n = m._count.files;
+      items.push({
+        id: `mat-${m.id}`,
+        kind: 'material',
+        at: m.createdAt,
+        actor: 'Tú',
+        headline: `Subiste material «${title}»`,
+        detail: n ? `${n} ${n === 1 ? 'archivo' : 'archivos'}` : undefined,
+        ...place,
+        materialId: m.id,
+      });
+    }
+
+    for (const a of announcements) {
+      const place = courseOf(a.teacherAssignmentId);
+      items.push({
+        id: `ann-${a.id}`,
+        kind: 'announcement',
+        at: a.publishedAt ?? a.createdAt,
+        actor: 'Tú',
+        headline: `Publicaste el comunicado «${a.title}»`,
+        ...place,
+        announcementId: a.id,
+      });
+    }
+
+    for (const e of exams) {
+      const place = courseOf(e.teacherAssignmentId);
+      items.push({
+        id: `exam-${e.id}`,
+        kind: 'exam',
+        at: e.createdAt,
+        actor: 'Tú',
+        headline: `Programaste el examen «${e.title}»`,
+        ...place,
+        examId: e.id,
+      });
+    }
+
+    items.sort((a, b) => b.at.getTime() - a.at.getTime());
+    return items.slice(0, 80).map((item) => ({ ...item, at: item.at.toISOString() }));
+  }
+
   async getCourse(userId: string, assignmentId: string) {
     const teacher = await this.getTeacherByUserId(userId);
     return this.validateAssignment(teacher.id, assignmentId);

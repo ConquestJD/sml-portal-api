@@ -44,6 +44,13 @@ export class TeacherPortalController {
     return this.service.getCourses(user.sub, query);
   }
 
+  @Get('activity')
+  @ApiOperation({ summary: 'Línea de tiempo de actividad de los cursos' })
+  @ApiQuery({ name: 'courseId', required: false, type: String })
+  getActivity(@CurrentUser() user: JwtPayload, @Query('courseId') courseId?: string) {
+    return this.service.getActivity(user.sub, courseId);
+  }
+
   @Get('courses/:courseId')
   @ApiOperation({ summary: 'Detalle de mi curso' })
   getCourse(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string) {
