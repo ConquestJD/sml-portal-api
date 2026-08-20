@@ -107,7 +107,7 @@ export class MessagingService {
 
     const message = await this.prisma.message.create({
       data: { conversationId, senderId: userId, content },
-      include: { sender: { select: { firstName: true, lastName: true, avatarUrl: true } } },
+      include: { sender: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } } },
     });
 
     await this.prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
