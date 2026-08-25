@@ -51,17 +51,21 @@ export class AnnouncementsController {
   }
 
   @Put(':id')
-  @Roles(Role.ADMIN)
-  @ApiOperation({ summary: 'Actualizar comunicado (solo ADMIN)' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateAnnouncementDto>) {
-    return this.announcementsService.update(id, dto);
+  @Roles(Role.ADMIN, Role.TEACHER)
+  @ApiOperation({ summary: 'Actualizar comunicado (admin, o profesor autor del de su curso)' })
+  update(
+    @Param('id') id: string,
+    @Body() dto: Partial<CreateAnnouncementDto>,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.announcementsService.update(id, dto, user.sub, user.role);
   }
 
   @Delete(':id')
-  @Roles(Role.ADMIN)
-  @ApiOperation({ summary: 'Eliminar comunicado (solo ADMIN)' })
-  remove(@Param('id') id: string) {
-    return this.announcementsService.remove(id);
+  @Roles(Role.ADMIN, Role.TEACHER)
+  @ApiOperation({ summary: 'Eliminar comunicado (admin, o profesor autor del de su curso)' })
+  remove(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.announcementsService.remove(id, user.sub, user.role);
   }
 
   @Patch(':id/read')
@@ -71,7 +75,7 @@ export class AnnouncementsController {
   }
 
   @Post(':id/attachments')
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.TEACHER)
   @UseInterceptors(FilesInterceptor('files', 5, { limits: { fileSize: 20 * 1024 * 1024 } }))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Subir adjuntos al comunicado' })
@@ -80,7 +84,7 @@ export class AnnouncementsController {
     @UploadedFiles() files: Express.Multer.File[],
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.announcementsService.uploadAttachments(id, files, user.sub);
+    return this.announcementsService.uploadAttachments(id, files, user.sub, user.role);
   }
 
   @Get(':id/attachments/:fileId/download')

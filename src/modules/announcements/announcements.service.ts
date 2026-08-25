@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { R2Service } from '../files/r2.service';
 import { FilesService } from '../files/files.service';
@@ -210,22 +210,26 @@ export class AnnouncementsService {
     });
   }
 
-  async update(id: string, dto: Partial<CreateAnnouncementDto>) {
-    const a = await this.prisma.announcement.findUnique({ where: { id } });
-    if (!a) throw new NotFoundException('Announcement not found');
-    return this.prisma.announcement.update({
-      where: { id },
-      data: {
-        ...dto,
-        publishedAt: dto.publishedAt ? new Date(dto.publishedAt) : undefined,
-        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
-      },
-    });
+  async update(id: string, dto: Partial<CreateAnnouncementDto>, userId: string, userRole: string) {
+    await this.assertCanMutate(id, userId, userRole);
+    const data =
+      userRole === 'TEACHER'
+        ? {
+            title: dto.title,
+            content: dto.content,
+            type: dto.type,
+            priority: dto.priority,
+          }
+        : {
+            ...dto,
+            publishedAt: dto.publishedAt ? new Date(dto.publishedAt) : undefined,
+            expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+          };
+    return this.prisma.announcement.update({ where: { id }, data });
   }
 
-  async remove(id: string) {
-    const a = await this.prisma.announcement.findUnique({ where: { id } });
-    if (!a) throw new NotFoundException('Announcement not found');
+  async remove(id: string, userId: string, userRole: string) {
+    await this.assertCanMutate(id, userId, userRole);
     await this.prisma.announcement.delete({ where: { id } });
     return { message: 'Announcement deleted' };
   }
@@ -242,10 +246,42 @@ export class AnnouncementsService {
     return { message: 'Marked as read' };
   }
 
-  async uploadAttachments(announcementId: string, files: Express.Multer.File[], uploaderId: string) {
-    const a = await this.prisma.announcement.findUnique({ where: { id: announcementId } });
-    if (!a) throw new NotFoundException('Announcement not found');
+  async uploadAttachments(
+    announcementId: string,
+    files: Express.Multer.File[],
+    uploaderId: string,
+    userRole: string,
+  ) {
+    await this.assertCanMutate(announcementId, uploaderId, userRole);
     return this.filesService.uploadMany(files, `announcements/${announcementId}`, uploaderId, 'announcement', announcementId);
+  }
+
+  /** Admin: cualquier comunicado. Profesor: solo los que publicó en un curso suyo. */
+  private async assertCanMutate(id: string, userId: string, userRole: string) {
+    const a = await this.prisma.announcement.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        authorId: true,
+        teacherAssignmentId: true,
+        teacherAssignment: { select: { teacher: { select: { userId: true } } } },
+      },
+    });
+    if (!a) throw new NotFoundException('Announcement not found');
+    if (userRole === 'ADMIN') return;
+    if (userRole !== 'TEACHER') {
+      throw new ForbiddenException('No autorizado para modificar este comunicado');
+    }
+    if (a.authorId !== userId) {
+      throw new ForbiddenException('Solo puedes editar los comunicados que publicaste');
+    }
+    if (!a.teacherAssignmentId) {
+      throw new ForbiddenException('No puedes modificar comunicados institucionales');
+    }
+    const ownerId = a.teacherAssignment?.teacher?.userId;
+    if (ownerId && ownerId !== userId) {
+      throw new ForbiddenException('No autorizado para modificar este comunicado');
+    }
   }
 
   async downloadAttachment(announcementId: string, fileId: string): Promise<string> {
