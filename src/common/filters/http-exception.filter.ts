@@ -22,7 +22,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let message = 'Internal server error';
     let details: unknown;
 
-    if (exception instanceof HttpException) {
+    const dbDown = this.databaseUnavailable(exception);
+    if (dbDown) {
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      code = 'DB_UNAVAILABLE';
+      message = 'PostgreSQL no está en marcha. Inicia el servicio postgresql-x64-16 y vuelve a entrar.';
+      this.logger.error(dbDown);
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const res = exception.getResponse();
       if (typeof res === 'string') {
@@ -50,5 +56,21 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     };
 
     response.status(status).json(body);
+  }
+
+  private databaseUnavailable(exception: unknown): string | null {
+    const chunks: string[] = [];
+    let current: unknown = exception;
+    for (let i = 0; i < 4 && current && typeof current === 'object'; i++) {
+      const err = current as { message?: string; code?: string; cause?: unknown };
+      if (err.message) chunks.push(err.message);
+      if (err.code != null) chunks.push(String(err.code));
+      current = err.cause;
+    }
+    const text = chunks.join(' ');
+    if (/ECONNREFUSED|Can't reach database|P1001|P1017/i.test(text)) {
+      return text || 'database unavailable';
+    }
+    return null;
   }
 }
