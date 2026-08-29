@@ -172,7 +172,8 @@ model Student {
   examScores     ExamScore[]
   documents      FileObject[]    @relation("StudentDocuments")
   justifications Justification[]
-  payments       Payment[]
+  payments           Payment[]
+  campusAttendances  CampusAttendance[]
 
   @@index([studentCode])
 }
@@ -431,6 +432,27 @@ model Attendance {
 
   @@unique([teacherAssignmentId, studentId, date])
   @@index([teacherAssignmentId, date])
+}
+
+enum CampusAttendanceStatus {
+  PRESENT
+  LATE
+}
+
+/** Ingreso al colegio (portería / lector de carnet), no asistencia de curso. */
+model CampusAttendance {
+  id        String                  @id @default(cuid())
+  studentId String
+  student   Student                 @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  date      DateTime                @db.Date
+  scannedAt DateTime                @default(now())
+  status    CampusAttendanceStatus  @default(PRESENT)
+  source    String?
+  createdAt DateTime                @default(now())
+
+  @@unique([studentId, date])
+  @@index([date])
+  @@index([studentId])
 }
 
 // ─────────────────────────────────────────────

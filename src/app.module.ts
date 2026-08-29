@@ -24,6 +24,7 @@ import { SettingsModule } from './modules/settings/settings.module';
 import { TeacherPortalModule } from './modules/teacher-portal/teacher-portal.module';
 import { StudentPortalModule } from './modules/student-portal/student-portal.module';
 import { ParentPortalModule } from './modules/parent-portal/parent-portal.module';
+import { CampusAttendanceModule } from './modules/campus-attendance/campus-attendance.module';
 
 @Module({
   controllers: [AppController],
@@ -57,6 +58,7 @@ import { ParentPortalModule } from './modules/parent-portal/parent-portal.module
     TeacherPortalModule,
     StudentPortalModule,
     ParentPortalModule,
+    CampusAttendanceModule,
   ],
 })
 export class AppModule {}
