@@ -30,7 +30,7 @@ import { CampusAttendanceModule } from './modules/campus-attendance/campus-atten
   controllers: [AppController],
   providers: [AppService],
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env' }),
+    ConfigModule.forRoot({ isGlobal: true }),
     ThrottlerModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (_config: ConfigService) => ({
