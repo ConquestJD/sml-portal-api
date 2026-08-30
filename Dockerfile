@@ -16,7 +16,8 @@ RUN npm ci
 
 COPY . .
 
-RUN npx prisma generate && npx nest build
+RUN npx prisma generate && npx nest build \
+  && (test -f dist/main.js || test -f dist/src/main.js)
 
 ENV NODE_ENV=production
 ENV PORT=3000

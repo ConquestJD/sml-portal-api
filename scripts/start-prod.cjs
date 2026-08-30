@@ -1,4 +1,6 @@
 const { spawn, spawnSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
 
 const databaseUrl =
   process.env.DATABASE_URL ||
@@ -40,7 +42,17 @@ if (push.status !== 0) {
   process.exit(push.status ?? 1);
 }
 
-const app = spawn("node", ["dist/main"], {
+const entryCandidates = ["dist/main.js", "dist/src/main.js"];
+const entry = entryCandidates.find((file) => fs.existsSync(path.join(process.cwd(), file)));
+
+if (!entry) {
+  console.error(`Cannot find Nest entry. Looked for ${entryCandidates.join(", ")} in ${process.cwd()}`);
+  process.exit(1);
+}
+
+console.log(`Starting Nest from ${entry}`);
+
+const app = spawn(process.execPath, [entry], {
   stdio: "inherit",
   env: process.env,
   shell: false,
