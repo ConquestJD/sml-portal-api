@@ -9,6 +9,8 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Generate does not connect; a fallback keeps Railway builds working
+    // before DATABASE_URL is injected at runtime.
+    url: process.env["DATABASE_URL"] ?? "postgresql://127.0.0.1:5432/prisma",
   },
 });
