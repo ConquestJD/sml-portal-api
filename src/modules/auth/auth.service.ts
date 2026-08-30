@@ -3,10 +3,13 @@ import {
   UnauthorizedException,
   BadRequestException,
   NotFoundException,
+  ForbiddenException,
   Logger,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../auth/redis.service';
 import { R2Service } from '../files/r2.service';
@@ -15,11 +18,14 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { BootstrapDto } from './dto/bootstrap.dto';
 import { JwtPayload } from '../../common/decorators/current-user.decorator';
 import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
+import { allocateUsernameFromEmail } from '../../common/utils/user-lookup.util';
+import { ensureRolesAndPermissions } from './ensure-rbac';
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AuthService.name);
   private readonly REFRESH_PREFIX = 'refresh:';
 
@@ -30,6 +36,51 @@ export class AuthService {
     private redis: RedisService,
     private r2: R2Service,
   ) {}
+
+  async onApplicationBootstrap() {
+    const roleCount = await this.prisma.role.count();
+    if (roleCount === 0) {
+      this.logger.log('Base vacía: creando roles y permisos');
+      await ensureRolesAndPermissions(this.prisma);
+    }
+
+    const userCount = await this.prisma.user.count();
+    if (userCount > 0) return;
+
+    const email = normalizeEmail(this.config.get<string>('BOOTSTRAP_ADMIN_EMAIL'));
+    const password = this.config.get<string>('BOOTSTRAP_ADMIN_PASSWORD')?.trim();
+    const firstName = this.config.get<string>('BOOTSTRAP_ADMIN_FIRST_NAME')?.trim();
+    const lastName = this.config.get<string>('BOOTSTRAP_ADMIN_LAST_NAME')?.trim();
+    if (!email || !password || !firstName || !lastName) {
+      this.logger.warn(
+        'No hay usuarios. Crea el primer admin con POST /auth/bootstrap o variables BOOTSTRAP_ADMIN_*',
+      );
+      return;
+    }
+    await this.createFirstAdmin({ email, password, firstName, lastName });
+    this.logger.log(`Primer administrador creado: ${email}`);
+  }
+
+  async bootstrapStatus() {
+    const users = await this.prisma.user.count();
+    return { initialized: users > 0 };
+  }
+
+  async bootstrapFirstAdmin(dto: BootstrapDto) {
+    const users = await this.prisma.user.count();
+    if (users > 0) {
+      throw new ForbiddenException('El portal ya está inicializado');
+    }
+    const email = normalizeEmail(dto.email);
+    if (!email) throw new BadRequestException('El correo es obligatorio');
+    return this.createFirstAdmin({
+      email,
+      password: dto.password,
+      firstName: dto.firstName.trim(),
+      lastName: dto.lastName.trim(),
+      phone: dto.phone,
+    });
+  }
 
   async login(dto: LoginDto) {
     const username = normalizeUsername(dto.username);
@@ -158,6 +209,35 @@ export class AuthService {
     this.logger.log(`Password reset requested for user=${user.username} email=${user.email}`);
 
     return { message: 'If the account exists, a reset link was sent' };
+  }
+
+  private async createFirstAdmin(data: {
+    email: string;
+    password: string;
+    firstName: string;
+    lastName: string;
+    phone?: string;
+  }) {
+    await ensureRolesAndPermissions(this.prisma);
+    const adminRole = await this.prisma.role.findUnique({ where: { name: RoleName.ADMIN } });
+    if (!adminRole) throw new BadRequestException('No se pudo crear el rol ADMIN');
+
+    const username = await allocateUsernameFromEmail(this.prisma, data.email);
+    const passwordHash = await hashPassword(data.password);
+    const user = await this.prisma.user.create({
+      data: {
+        username,
+        email: data.email,
+        passwordHash,
+        firstName: data.firstName,
+        lastName: data.lastName,
+        phone: data.phone,
+        roleId: adminRole.id,
+        status: 'ACTIVE',
+      },
+      include: { role: true },
+    });
+    return this.sanitizeUser(user);
   }
 
   private async generateTokens(

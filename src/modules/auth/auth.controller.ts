@@ -16,6 +16,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { BootstrapDto } from './dto/bootstrap.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
 
@@ -35,6 +36,22 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Credenciales inválidas' })
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  @Public()
+  @Get('bootstrap')
+  @ApiOperation({ summary: '¿Hay que crear el primer administrador? (base vacía)' })
+  bootstrapStatus() {
+    return this.authService.bootstrapStatus();
+  }
+
+  @Public()
+  @Post('bootstrap')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  @ApiOperation({ summary: 'Crear el primer administrador. Solo funciona si no hay usuarios.' })
+  bootstrapFirstAdmin(@Body() dto: BootstrapDto) {
+    return this.authService.bootstrapFirstAdmin(dto);
   }
 
   @Post('logout')
