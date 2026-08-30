@@ -5,38 +5,90 @@ import Redis from 'ioredis';
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
-  private client: Redis;
+  private client: Redis | null = null;
+  private enabled = false;
 
   constructor(private config: ConfigService) {}
 
   onModuleInit() {
-    this.client = new Redis(this.config.get<string>('REDIS_URL', 'redis://localhost:6379'), {
+    const url = (this.config.get<string>('REDIS_URL') ?? '').trim();
+    const isProd = this.config.get<string>('NODE_ENV') === 'production';
+    const looksLocal = !url || /localhost|127\.0\.0\.1/i.test(url);
+
+    if (isProd && looksLocal) {
+      this.logger.warn(
+        'REDIS_URL no apunta a un Redis remoto. Login y dashboards siguen; refresh y caché quedan desactivados.',
+      );
+      return;
+    }
+
+    this.client = new Redis(url || 'redis://localhost:6379', {
       lazyConnect: true,
-      maxRetriesPerRequest: 3,
+      maxRetriesPerRequest: 1,
+      connectTimeout: 2000,
+      enableOfflineQueue: false,
+      retryStrategy: (times) => (times > 2 ? null : 150),
     });
 
-    this.client.on('connect', () => this.logger.log('Redis connected'));
-    this.client.on('error', (err) => this.logger.error('Redis error', err.message));
+    this.client.on('connect', () => {
+      this.enabled = true;
+      this.logger.log('Redis connected');
+    });
+    this.client.on('error', (err) => {
+      this.enabled = false;
+      this.logger.warn(`Redis no disponible: ${err.message}`);
+    });
+
+    void this.client.connect().then(
+      () => {
+        this.enabled = true;
+      },
+      (err: Error) => {
+        this.enabled = false;
+        this.logger.warn(`No se pudo conectar a Redis (${err.message}). Continuando sin caché.`);
+      },
+    );
   }
 
   async onModuleDestroy() {
-    await this.client.quit();
+    if (!this.client) return;
+    try {
+      await this.client.quit();
+    } catch {
+      this.client.disconnect();
+    }
   }
 
   async get(key: string): Promise<string | null> {
-    return this.client.get(key);
+    if (!this.ready()) return null;
+    try {
+      return await this.client!.get(key);
+    } catch (err) {
+      this.logger.warn(`Redis GET falló: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
-    if (ttlSeconds) {
-      await this.client.set(key, value, 'EX', ttlSeconds);
-    } else {
-      await this.client.set(key, value);
+    if (!this.ready()) return;
+    try {
+      if (ttlSeconds) {
+        await this.client!.set(key, value, 'EX', ttlSeconds);
+      } else {
+        await this.client!.set(key, value);
+      }
+    } catch (err) {
+      this.logger.warn(`Redis SET falló: ${(err as Error).message}`);
     }
   }
 
   async del(key: string): Promise<void> {
-    await this.client.del(key);
+    if (!this.ready()) return;
+    try {
+      await this.client!.del(key);
+    } catch (err) {
+      this.logger.warn(`Redis DEL falló: ${(err as Error).message}`);
+    }
   }
 
   async setJson<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
@@ -49,7 +101,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return JSON.parse(raw) as T;
   }
 
-  getClient(): Redis {
+  getClient(): Redis | null {
     return this.client;
+  }
+
+  private ready(): boolean {
+    return this.enabled && !!this.client;
   }
 }
