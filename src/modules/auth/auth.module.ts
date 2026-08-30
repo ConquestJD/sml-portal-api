@@ -6,10 +6,12 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { RedisService } from './redis.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { FilesModule } from '../files/files.module';
 
 @Module({
   imports: [
     ConfigModule,
+    FilesModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({}),
   ],

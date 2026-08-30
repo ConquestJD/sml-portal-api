@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../auth/redis.service';
+import { R2Service } from '../files/r2.service';
 import { hashPassword, verifyPassword } from '../../common/utils/password.util';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -27,6 +28,7 @@ export class AuthService {
     private jwtService: JwtService,
     private config: ConfigService,
     private redis: RedisService,
+    private r2: R2Service,
   ) {}
 
   async login(dto: LoginDto) {
@@ -75,6 +77,18 @@ export class AuthService {
     });
     if (!user) throw new NotFoundException('User not found');
     return this.sanitizeUser(user);
+  }
+
+  async uploadProfilePhoto(userId: string, file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Debes adjuntar una foto');
+    const okType = /^image\/(jpeg|png|webp)$/i.test(file.mimetype);
+    const okName = /\.(jpe?g|png|webp)$/i.test(file.originalname ?? '');
+    if (!okType && !okName) {
+      throw new BadRequestException('Usa una imagen JPG, PNG o WebP');
+    }
+    const result = await this.r2.upload(file, `profiles/${userId}`);
+    await this.prisma.user.update({ where: { id: userId }, data: { avatarUrl: result.url } });
+    return { avatarUrl: result.url };
   }
 
   async refreshToken(dto: RefreshTokenDto) {
