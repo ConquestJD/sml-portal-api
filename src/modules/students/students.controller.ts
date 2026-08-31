@@ -93,6 +93,12 @@ export class StudentsController {
     return this.studentsService.update(id, dto);
   }
 
+  @Delete(':id')
+  @ApiOperation({ summary: 'Eliminar estudiante y su cuenta de la base de datos' })
+  remove(@Param('id') id: string) {
+    return this.studentsService.remove(id);
+  }
+
   @Patch(':id/status')
   @ApiOperation({ summary: 'Suspender o reactivar la cuenta del estudiante' })
   updateAccountStatus(@Param('id') id: string, @Body() dto: UpdateStudentAccountStatusDto) {

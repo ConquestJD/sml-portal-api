@@ -631,4 +631,64 @@ export class StudentsService {
       },
     });
   }
+
+  async remove(id: string) {
+    const student = await this.prisma.student.findUnique({ where: { id } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    const submissions = await this.prisma.submission.findMany({
+      where: { studentId: id },
+      select: { id: true },
+    });
+    const justifications = await this.prisma.justification.findMany({
+      where: { studentId: id },
+      select: { id: true },
+    });
+    const messages = await this.prisma.message.findMany({
+      where: { senderId: student.userId },
+      select: { id: true },
+    });
+    const announcements = await this.prisma.announcement.findMany({
+      where: { authorId: student.userId },
+      select: { id: true },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.fileObject.deleteMany({
+        where: {
+          OR: [
+            { studentDocId: id },
+            { submissionId: { in: submissions.map((s) => s.id) } },
+            { justificationId: { in: justifications.map((j) => j.id) } },
+            { messageId: { in: messages.map((m) => m.id) } },
+            { announcementId: { in: announcements.map((a) => a.id) } },
+            { ownerId: student.userId },
+          ],
+        },
+      });
+      await tx.announcementRead.deleteMany({
+        where: {
+          OR: [
+            { userId: student.userId },
+            { announcementId: { in: announcements.map((a) => a.id) } },
+          ],
+        },
+      });
+      await tx.examScore.deleteMany({ where: { studentId: id } });
+      await tx.grade.deleteMany({ where: { studentId: id } });
+      await tx.attendance.deleteMany({ where: { studentId: id } });
+      await tx.campusAttendance.deleteMany({ where: { studentId: id } });
+      await tx.submission.deleteMany({ where: { studentId: id } });
+      await tx.justification.deleteMany({ where: { studentId: id } });
+      await tx.payment.deleteMany({ where: { studentId: id } });
+      await tx.enrollment.deleteMany({ where: { studentId: id } });
+      await tx.studentParent.deleteMany({ where: { studentId: id } });
+      await tx.message.deleteMany({ where: { senderId: student.userId } });
+      await tx.announcement.deleteMany({ where: { authorId: student.userId } });
+      await tx.student.delete({ where: { id } });
+      await tx.user.delete({ where: { id: student.userId } });
+    });
+
+    return { message: 'Alumno eliminado' };
+  }
 }
