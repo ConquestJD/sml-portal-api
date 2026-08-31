@@ -78,6 +78,14 @@ export class CampusAttendanceService {
 
     const present = records.filter((r) => r.status === 'PRESENT').length;
     const late = records.filter((r) => r.status === 'LATE').length;
+    const mapped = records.map((r) => ({
+      id: r.id,
+      status: r.status as 'PRESENT' | 'LATE',
+      scannedAt: r.scannedAt,
+      student: this.presentStudent(r.student),
+    }));
+
+    const roster = await this.buildRoster(mapped);
 
     return {
       date: this.formatDate(date),
@@ -85,13 +93,87 @@ export class CampusAttendanceService {
       present,
       late,
       total: records.length,
-      records: records.map((r) => ({
-        id: r.id,
-        status: r.status,
-        scannedAt: r.scannedAt,
-        student: this.presentStudent(r.student),
-      })),
+      expected: roster.length,
+      absent: roster.filter((r) => r.status === 'ABSENT').length,
+      records: mapped,
+      roster,
     };
+  }
+
+  private async buildRoster(
+    records: Array<{
+      id: string;
+      status: 'PRESENT' | 'LATE';
+      scannedAt: Date;
+      student: ReturnType<CampusAttendanceService['presentStudent']>;
+    }>,
+  ) {
+    const year = await this.prisma.academicYear.findFirst({
+      where: { status: 'ACTIVE' },
+      orderBy: { startDate: 'desc' },
+    });
+
+    const enrollments = year
+      ? await this.prisma.enrollment.findMany({
+          where: { academicYearId: year.id, status: 'ACTIVE' },
+          include: {
+            section: { select: { grade: true, level: true } },
+            student: {
+              include: {
+                user: {
+                  select: {
+                    firstName: true,
+                    lastName: true,
+                    avatarUrl: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+          },
+        })
+      : [];
+
+    const byStudent = new Map(records.map((r) => [r.student.id, r]));
+    const seen = new Set<string>();
+    const roster: Array<{
+      id: string;
+      status: 'PRESENT' | 'LATE' | 'ABSENT';
+      scannedAt: Date | null;
+      student: ReturnType<CampusAttendanceService['presentStudent']>;
+    }> = [];
+
+    for (const en of enrollments) {
+      if (seen.has(en.studentId) || en.student.status !== 'ACTIVE') continue;
+      seen.add(en.studentId);
+      const rec = byStudent.get(en.studentId);
+      const student = this.presentStudent({
+        ...en.student,
+        grade: en.student.grade || en.section?.grade || '',
+        level: en.student.level || en.section?.level || '',
+        enrollments: [{ section: en.section }],
+      });
+      roster.push({
+        id: rec?.id ?? `absent-${en.studentId}`,
+        status: rec?.status ?? 'ABSENT',
+        scannedAt: rec?.scannedAt ?? null,
+        student,
+      });
+    }
+
+    for (const rec of records) {
+      if (seen.has(rec.student.id)) continue;
+      seen.add(rec.student.id);
+      roster.push({
+        id: rec.id,
+        status: rec.status,
+        scannedAt: rec.scannedAt,
+        student: rec.student,
+      });
+    }
+
+    roster.sort((a, b) => a.student.fullName.localeCompare(b.student.fullName, 'es'));
+    return roster;
   }
 
   private findStudentByCode(code: string) {

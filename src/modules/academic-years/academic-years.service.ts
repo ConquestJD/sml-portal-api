@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
 import { AcademicYearStatus } from '@prisma/client';
+import { ensureDefaultAcademicYear } from '../auth/ensure-academic-year';
 
 export class CreateAcademicYearDto {
   @ApiProperty({ example: '2025' }) @IsString() name: string;
@@ -16,6 +17,7 @@ export class AcademicYearsService {
   constructor(private prisma: PrismaService) {}
 
   async findAll() {
+    await ensureDefaultAcademicYear(this.prisma);
     return this.prisma.academicYear.findMany({
       include: { _count: { select: { periods: true, enrollments: true } } },
       orderBy: { startDate: 'desc' },

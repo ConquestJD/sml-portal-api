@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { SectionsService, CreateSectionDto } from './sections.service';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -13,8 +13,8 @@ export class SectionsController {
 
   @Get()
   @ApiOperation({ summary: 'Listar secciones' })
-  findAll() {
-    return this.sectionsService.findAll();
+  findAll(@Query('academicYearId') academicYearId?: string) {
+    return this.sectionsService.findAll(academicYearId);
   }
 
   @Post()

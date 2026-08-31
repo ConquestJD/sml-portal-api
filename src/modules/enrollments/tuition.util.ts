@@ -11,6 +11,25 @@ export async function resolveMonthlyTuitionAmount(prisma: PrismaService): Promis
   return Number.isFinite(n) && n >= 1 ? Math.round(n * 100) / 100 : 250;
 }
 
+/** Actualiza cuotas de pensión pendientes o en retraso. Las ya pagadas no se tocan. */
+export async function applyOpenTuitionAmount(
+  prisma: PrismaService,
+  amount: number,
+  studentIds?: string[],
+): Promise<number> {
+  const result = await prisma.payment.updateMany({
+    where: {
+      category: PENSION_CATEGORY,
+      status: { in: [PaymentStatus.PENDING, PaymentStatus.OVERDUE] },
+      ...(studentIds?.length
+        ? { studentId: { in: studentIds } }
+        : { studentId: { not: null } }),
+    },
+    data: { amount },
+  });
+  return result.count;
+}
+
 const MONTH_NAMES = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
   'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
@@ -163,5 +182,6 @@ export async function ensureMonthlyTuitionForStudents(
   }
 
   if (toCreate.length) await prisma.payment.createMany({ data: toCreate });
+  await applyOpenTuitionAmount(prisma, amount, studentIds);
   await refreshOverdueTuition(prisma);
 }

@@ -15,8 +15,9 @@ export class CreateSectionDto {
 export class SectionsService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll() {
+  async findAll(academicYearId?: string) {
     return this.prisma.section.findMany({
+      where: academicYearId ? { academicYearId } : undefined,
       include: { academicYear: true, _count: { select: { enrollments: true } } },
       orderBy: [{ grade: 'asc' }, { name: 'asc' }],
     });

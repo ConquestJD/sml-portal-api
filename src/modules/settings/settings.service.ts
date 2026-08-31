@@ -1,7 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PENSION_CATEGORY, resolveMonthlyTuitionAmount } from '../enrollments/tuition.util';
+import { applyOpenTuitionAmount, resolveMonthlyTuitionAmount } from '../enrollments/tuition.util';
 
 export const TUITION_AMOUNT_KEY = 'tuition.monthlyAmount';
 export const SUBJECTS_KEY = 'catalog.subjects';
@@ -51,24 +50,7 @@ export class SettingsService {
         update: { value: String(monthlyTuitionAmount) },
       });
 
-      if (dto.applyToPending) {
-        const year = await this.prisma.academicYear.findFirst({
-          where: { status: 'ACTIVE' },
-          orderBy: { startDate: 'desc' },
-        });
-        if (year) {
-          const result = await this.prisma.payment.updateMany({
-            where: {
-              category: PENSION_CATEGORY,
-              studentId: { not: null },
-              status: { in: [PaymentStatus.PENDING, PaymentStatus.OVERDUE] },
-              dueDate: { gte: year.startDate, lte: year.endDate },
-            },
-            data: { amount: monthlyTuitionAmount },
-          });
-          updatedPending = result.count;
-        }
-      }
+      updatedPending = await applyOpenTuitionAmount(this.prisma, monthlyTuitionAmount);
     }
 
     let subjects = await this.readSubjects();
