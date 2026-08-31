@@ -23,6 +23,7 @@ import { JwtPayload } from '../../common/decorators/current-user.decorator';
 import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
 import { allocateUsernameFromEmail } from '../../common/utils/user-lookup.util';
 import { ensureRolesAndPermissions } from './ensure-rbac';
+import { ensureDefaultAcademicYear } from './ensure-academic-year';
 
 @Injectable()
 export class AuthService implements OnApplicationBootstrap {
@@ -43,6 +44,8 @@ export class AuthService implements OnApplicationBootstrap {
       this.logger.log('Base vacía: creando roles y permisos');
       await ensureRolesAndPermissions(this.prisma);
     }
+
+    await ensureDefaultAcademicYear(this.prisma);
 
     const userCount = await this.prisma.user.count();
     if (userCount > 0) return;
