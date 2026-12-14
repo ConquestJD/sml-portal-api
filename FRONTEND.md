@@ -559,7 +559,7 @@ Importación masiva (skeleton, pendiente de implementar):
 
 ```json
 {
-  "email": "luis.garcia@gmail.com",
+  "email": "ejemplo@correo.com",
   "password": "Parent123!",
   "firstName": "Luis",
   "lastName": "García",
