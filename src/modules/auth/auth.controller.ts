@@ -6,21 +6,20 @@ import {
   HttpCode,
   HttpStatus,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse, ApiConsumes } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { ThrottlerGuard } from '@nestjs/throttler';
+import { PHOTO_UPLOAD } from '../files/uploads';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
-import { ForgotPasswordDto } from './dto/forgot-password.dto';
-import { BootstrapDto } from './dto/bootstrap.dto';
 import { Public } from '../../common/decorators/public.decorator';
+import { AllowPendingPassword } from '../../common/decorators/allow-pending-password.decorator';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
-
-const PHOTO_MULTER_OPTS = { limits: { fileSize: 10 * 1024 * 1024 } };
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -30,7 +29,7 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @UseGuards(ThrottlerGuard)
   @ApiOperation({ summary: 'Login y obtener tokens JWT' })
   @ApiResponse({ status: 200, description: 'Login exitoso, retorna tokens' })
   @ApiResponse({ status: 401, description: 'Credenciales inválidas' })
@@ -38,30 +37,16 @@ export class AuthController {
     return this.authService.login(dto);
   }
 
-  @Public()
-  @Get('bootstrap')
-  @ApiOperation({ summary: '¿Hay que crear el primer administrador? (base vacía)' })
-  bootstrapStatus() {
-    return this.authService.bootstrapStatus();
-  }
-
-  @Public()
-  @Post('bootstrap')
-  @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { ttl: 60000, limit: 5 } })
-  @ApiOperation({ summary: 'Crear el primer administrador. Solo funciona si no hay usuarios.' })
-  bootstrapFirstAdmin(@Body() dto: BootstrapDto) {
-    return this.authService.bootstrapFirstAdmin(dto);
-  }
-
+  @AllowPendingPassword()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Cerrar sesión (invalida refresh token)' })
+  @ApiOperation({ summary: 'Cerrar sesión (invalida todos los tokens de la cuenta)' })
   logout(@CurrentUser() user: JwtPayload) {
     return this.authService.logout(user.sub);
   }
 
+  @AllowPendingPassword()
   @Get('me')
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Obtener perfil del usuario autenticado' })
@@ -72,7 +57,7 @@ export class AuthController {
   @Post('profile/photo')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('access-token')
-  @UseInterceptors(FileInterceptor('photo', PHOTO_MULTER_OPTS))
+  @UseInterceptors(FileInterceptor('photo', PHOTO_UPLOAD))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Subir foto de perfil (cualquier rol autenticado)' })
   uploadProfilePhoto(@CurrentUser() user: JwtPayload, @UploadedFile() file: Express.Multer.File) {
@@ -87,20 +72,12 @@ export class AuthController {
     return this.authService.refreshToken(dto);
   }
 
+  @AllowPendingPassword()
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Cambiar contraseña del usuario autenticado' })
   changePassword(@CurrentUser() user: JwtPayload, @Body() dto: ChangePasswordDto) {
     return this.authService.changePassword(user.sub, dto);
-  }
-
-  @Public()
-  @Post('forgot-password')
-  @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { ttl: 60000, limit: 5 } })
-  @ApiOperation({ summary: 'Solicitar restablecimiento de contraseña por email' })
-  forgotPassword(@Body() dto: ForgotPasswordDto) {
-    return this.authService.forgotPassword(dto);
   }
 }

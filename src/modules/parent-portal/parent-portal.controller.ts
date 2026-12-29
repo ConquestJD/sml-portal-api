@@ -13,12 +13,12 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
 import { Response } from 'express';
+import { DocumentsPipe, uploadLimit } from '../files/uploads';
 import { ParentPortalService } from './parent-portal.service';
+import { CreateJustificationDto, QueryChildPaymentsDto, QueryChildTasksDto } from './dto/parent-portal.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
-
-const MULTER_OPTS = { limits: { fileSize: 10 * 1024 * 1024 } };
 
 @ApiTags('Parent Portal')
 @ApiBearerAuth('access-token')
@@ -88,7 +88,7 @@ export class ParentPortalController {
 
   @Get('children/:childId/tasks')
   @ApiOperation({ summary: 'Todas las tareas de mi hijo' })
-  getChildTasks(@CurrentUser() user: JwtPayload, @Param('childId') childId: string, @Query() query: any) {
+  getChildTasks(@CurrentUser() user: JwtPayload, @Param('childId') childId: string, @Query() query: QueryChildTasksDto) {
     return this.service.getChildTasks(user.sub, childId, query);
   }
 
@@ -117,21 +117,21 @@ export class ParentPortalController {
   }
 
   @Post('children/:childId/justifications')
-  @UseInterceptors(FilesInterceptor('files', 3, MULTER_OPTS))
+  @UseInterceptors(FilesInterceptor('files', 3, uploadLimit(10)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Enviar justificación de inasistencia' })
   createJustification(
     @CurrentUser() user: JwtPayload,
     @Param('childId') childId: string,
-    @Body() body: any,
-    @UploadedFiles() files: Express.Multer.File[],
+    @Body() body: CreateJustificationDto,
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
   ) {
     return this.service.createJustification(user.sub, childId, body, files);
   }
 
   @Get('children/:childId/payments')
   @ApiOperation({ summary: 'Pagos de mi hijo' })
-  getChildPayments(@CurrentUser() user: JwtPayload, @Param('childId') childId: string, @Query() query: any) {
+  getChildPayments(@CurrentUser() user: JwtPayload, @Param('childId') childId: string, @Query() query: QueryChildPaymentsDto) {
     return this.service.getChildPayments(user.sub, childId, query);
   }
 

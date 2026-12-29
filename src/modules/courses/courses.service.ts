@@ -57,7 +57,14 @@ export class CoursesService {
       where: { id },
       include: {
         assignments: {
-          include: { teacher: { include: { user: true } }, section: true },
+          include: {
+            teacher: {
+              include: {
+                user: { select: { id: true, firstName: true, lastName: true, email: true, avatarUrl: true } },
+              },
+            },
+            section: true,
+          },
         },
         units: true,
       },

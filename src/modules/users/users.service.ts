@@ -8,6 +8,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { QueryUsersDto } from './dto/query-users.dto';
 import { hashPassword } from '../../common/utils/password.util';
+import { generateTemporaryPassword } from '../../common/utils/initial-password.util';
 import {
   buildPaginationMeta,
   paginationToSkipTake,
@@ -60,23 +61,20 @@ export class UsersService {
       throw new BadRequestException('El correo es obligatorio: es el usuario de acceso al portal.');
     }
 
-    const dni = (dto.dni || '').replace(/\D/g, '');
-    if (dni.length < 8) {
-      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
-    }
-
     const role = await this.prisma.role.findUnique({ where: { name: dto.role } });
     if (!role) throw new BadRequestException(`Role ${dto.role} not found`);
 
     const username = await allocateUsernameFromEmail(this.prisma, email);
     await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
-    const passwordHash = await hashPassword(dni);
+    const tempPassword = generateTemporaryPassword();
+    const passwordHash = await hashPassword(tempPassword);
     const user = await this.prisma.user.create({
       data: {
         username,
         email,
         passwordHash,
+        mustChangePassword: true,
         firstName: dto.firstName,
         lastName: dto.lastName,
         phone: dto.phone,
@@ -85,7 +83,8 @@ export class UsersService {
       include: { role: true },
     });
 
-    return this.sanitize(user);
+    // Se muestra una sola vez: en la base solo queda el hash.
+    return { ...this.sanitize(user), tempPassword };
   }
 
   async findOne(id: string) {
@@ -132,15 +131,21 @@ export class UsersService {
 
   async resetPassword(id: string) {
     await this.findOne(id);
-    const tempPassword = Math.random().toString(36).slice(-10) + 'A1!';
+    const tempPassword = generateTemporaryPassword();
     const passwordHash = await hashPassword(tempPassword);
-    await this.prisma.user.update({ where: { id }, data: { passwordHash } });
-    // TODO: Send temp password via email cuando el usuario tenga email configurado.
-    return { message: 'Password reset. Temporary password sent to user email.', tempPassword };
+    await this.prisma.user.update({
+      where: { id },
+      // tokenVersion cierra las sesiones que ya estuvieran abiertas.
+      data: { passwordHash, mustChangePassword: true, tokenVersion: { increment: 1 } },
+    });
+    return {
+      message: 'Contraseña temporal creada. Entrégasela al usuario: tendrá que cambiarla al entrar.',
+      tempPassword,
+    };
   }
 
   private sanitize(user: any) {
-    const { passwordHash, ...safe } = user;
+    const { passwordHash, tokenVersion, ...safe } = user;
     return safe;
   }
 }

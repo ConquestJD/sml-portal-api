@@ -1,5 +1,5 @@
 import { NestFactory, Reflector } from '@nestjs/core';
-import { ValidationPipe, VersioningType } from '@nestjs/common';
+import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
@@ -49,7 +49,16 @@ async function bootstrap() {
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(new ResponseInterceptor());
 
-  // Swagger
+  // Swagger: describe todas las rutas, así que no se publica en producción
+  const showDocs = config.get<string>('NODE_ENV') !== 'production';
+  if (showDocs) setupDocs(app, appUrl);
+
+  await app.listen(port);
+  console.log(`🚀 Server running on ${appUrl}/api/v1`);
+  if (showDocs) console.log(`📚 Swagger docs: ${appUrl}/api/docs`);
+}
+
+function setupDocs(app: INestApplication, appUrl: string) {
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Portal SML API')
     .setDescription('Backend REST API para portal escolar — single tenant')
@@ -81,10 +90,6 @@ async function bootstrap() {
   SwaggerModule.setup('api/docs', app, document, {
     swaggerOptions: { persistAuthorization: true },
   });
-
-  await app.listen(port);
-  console.log(`🚀 Server running on ${appUrl}/api/v1`);
-  console.log(`📚 Swagger docs: ${appUrl}/api/docs`);
 }
 
 bootstrap();

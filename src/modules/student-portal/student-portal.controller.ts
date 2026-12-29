@@ -15,12 +15,19 @@ import {
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
 import { Response } from 'express';
+import { DocumentsPipe, PHOTO_UPLOAD, uploadLimit } from '../files/uploads';
 import { StudentPortalService } from './student-portal.service';
+import {
+  QueryStudentAttendanceDto,
+  QueryStudentCoursesDto,
+  QueryStudentGradesDto,
+  QueryStudentTasksDto,
+  SubmitTaskDto,
+  UpdateStudentSettingsDto,
+} from './dto/student-portal.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
-
-const MULTER_OPTS = { limits: { fileSize: 50 * 1024 * 1024 } };
 
 @ApiTags('Student Portal')
 @ApiBearerAuth('access-token')
@@ -39,7 +46,7 @@ export class StudentPortalController {
 
   @Get('courses')
   @ApiOperation({ summary: 'Mis cursos' })
-  getCourses(@CurrentUser() user: JwtPayload, @Query() query: any) {
+  getCourses(@CurrentUser() user: JwtPayload, @Query() query: QueryStudentCoursesDto) {
     return this.service.getCourses(user.sub, query);
   }
 
@@ -101,7 +108,7 @@ export class StudentPortalController {
 
   @Get('tasks')
   @ApiOperation({ summary: 'Todas mis tareas' })
-  getTasks(@CurrentUser() user: JwtPayload, @Query() query: any) {
+  getTasks(@CurrentUser() user: JwtPayload, @Query() query: QueryStudentTasksDto) {
     return this.service.getTasks(user.sub, query);
   }
 
@@ -112,14 +119,14 @@ export class StudentPortalController {
   }
 
   @Post('tasks/:id/submit')
-  @UseInterceptors(FilesInterceptor('files', 5, MULTER_OPTS))
+  @UseInterceptors(FilesInterceptor('files', 5, uploadLimit(25)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Entregar tarea' })
   submitTask(
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
-    @Body() body: any,
-    @UploadedFiles() files: Express.Multer.File[],
+    @Body() body: SubmitTaskDto,
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
   ) {
     return this.service.submitTask(user.sub, id, body?.content, files);
   }
@@ -152,7 +159,7 @@ export class StudentPortalController {
 
   @Get('grades')
   @ApiOperation({ summary: 'Mis notas' })
-  getGrades(@CurrentUser() user: JwtPayload, @Query() query: any) {
+  getGrades(@CurrentUser() user: JwtPayload, @Query() query: QueryStudentGradesDto) {
     return this.service.getGrades(user.sub, query);
   }
 
@@ -164,7 +171,7 @@ export class StudentPortalController {
 
   @Get('attendance')
   @ApiOperation({ summary: 'Mi asistencia' })
-  getAttendance(@CurrentUser() user: JwtPayload, @Query() query: any) {
+  getAttendance(@CurrentUser() user: JwtPayload, @Query() query: QueryStudentAttendanceDto) {
     return this.service.getAttendance(user.sub, query);
   }
 
@@ -177,7 +184,7 @@ export class StudentPortalController {
   }
 
   @Post('profile/photo')
-  @UseInterceptors(FileInterceptor('photo', MULTER_OPTS))
+  @UseInterceptors(FileInterceptor('photo', PHOTO_UPLOAD))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Subir foto de perfil' })
   uploadProfilePhoto(@CurrentUser() user: JwtPayload, @UploadedFile() file: Express.Multer.File) {
@@ -192,7 +199,7 @@ export class StudentPortalController {
 
   @Put('settings')
   @ApiOperation({ summary: 'Actualizar configuración del estudiante' })
-  updateSettings(@CurrentUser() user: JwtPayload, @Body() body: any) {
+  updateSettings(@CurrentUser() user: JwtPayload, @Body() body: UpdateStudentSettingsDto) {
     return this.service.updateSettings(user.sub, body);
   }
 }

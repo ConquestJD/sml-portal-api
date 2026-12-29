@@ -25,7 +25,6 @@ export class FilesService {
       filename: result.filename,
       mimeType: result.mimeType,
       size: result.size,
-      url: result.url,
     };
 
     // Associate with the parent entity

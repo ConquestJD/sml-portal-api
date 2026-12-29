@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { ParentsService } from './parents.service';
-import { CreateParentDto, QueryParentsDto } from './dto/create-parent.dto';
+import { CreateParentDto, QueryParentsDto, UpdateParentDto } from './dto/create-parent.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 
@@ -32,7 +32,7 @@ export class ParentsController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar datos del padre/tutor' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateParentDto>) {
+  update(@Param('id') id: string, @Body() dto: UpdateParentDto) {
     return this.parentsService.update(id, dto);
   }
 

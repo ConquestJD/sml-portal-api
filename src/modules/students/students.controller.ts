@@ -17,8 +17,9 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody, ApiParam } from '@nestjs/swagger';
 import { Response } from 'express';
+import { DocumentsPipe, uploadLimit } from '../files/uploads';
 import { StudentsService } from './students.service';
-import { CreateStudentDto, QueryStudentsDto } from './dto/create-student.dto';
+import { CreateStudentDto, ImportStudentsDto, QueryStudentsDto, UpdateStudentDto } from './dto/create-student.dto';
 import { AddParentToStudentDto } from './dto/add-parent.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
@@ -89,14 +90,14 @@ export class StudentsController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar datos del estudiante' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateStudentDto>) {
+  update(@Param('id') id: string, @Body() dto: UpdateStudentDto) {
     return this.studentsService.update(id, dto);
   }
 
   @Delete(':id')
   @ApiOperation({ summary: 'Eliminar estudiante y su cuenta de la base de datos' })
-  remove(@Param('id') id: string) {
-    return this.studentsService.remove(id);
+  remove(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.studentsService.remove(id, user.sub);
   }
 
   @Patch(':id/status')
@@ -170,13 +171,13 @@ export class StudentsController {
   }
 
   @Post(':id/documents')
-  @UseInterceptors(FilesInterceptor('files', 10, { limits: { fileSize: 20 * 1024 * 1024 } }))
+  @UseInterceptors(FilesInterceptor('files', 10, uploadLimit(20)))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ description: 'Archivos a subir', schema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string', format: 'binary' } } } } })
   @ApiOperation({ summary: 'Subir documentos del estudiante a R2' })
   uploadDocuments(
     @Param('id') id: string,
-    @UploadedFiles() files: Express.Multer.File[],
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
     @CurrentUser() user: JwtPayload,
   ) {
     return this.studentsService.uploadDocument(id, files, user.sub);
@@ -201,7 +202,7 @@ export class StudentsController {
 
   @Post('import')
   @ApiOperation({ summary: 'Importar estudiantes masivamente (CSV/Excel)' })
-  importBulk(@Body() body: any) {
-    return this.studentsService.importBulk(body.records || []);
+  importBulk(@Body() body: ImportStudentsDto) {
+    return this.studentsService.importBulk(body.records ?? []);
   }
 }

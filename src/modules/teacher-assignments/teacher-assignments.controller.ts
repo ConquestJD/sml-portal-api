@@ -1,6 +1,10 @@
 import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { TeacherAssignmentsService, CreateTeacherAssignmentDto } from './teacher-assignments.service';
+import {
+  TeacherAssignmentsService,
+  CreateTeacherAssignmentDto,
+  UpdateTeacherAssignmentDto,
+} from './teacher-assignments.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 
@@ -25,7 +29,7 @@ export class TeacherAssignmentsController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar asignación docente' })
-  update(@Param('id') id: string, @Body() dto: any) {
+  update(@Param('id') id: string, @Body() dto: UpdateTeacherAssignmentDto) {
     return this.service.update(id, dto);
   }
 

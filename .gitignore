@@ -22,9 +22,6 @@ Thumbs.db
 .vscode/
 *.swp
 
-# Prisma
-prisma/migrations/
-
 # TypeScript
 *.tsbuildinfo
 

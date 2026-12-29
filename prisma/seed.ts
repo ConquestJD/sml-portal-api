@@ -3,6 +3,10 @@ import { PrismaClient, RoleName } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import * as argon2 from 'argon2';
+import { randomBytes } from 'crypto';
+import { assertSeedTarget, demoPassword } from './seed-safety';
+
+assertSeedTarget(process.env);
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
@@ -99,7 +103,9 @@ async function main() {
 
   // Create admin user
   console.log('Creating admin user...');
-  const adminPasswordHash = await argon2.hash('Admin123!');
+  // Todas las cuentas de prueba comparten contraseña. Nunca se escribe en el repositorio.
+  const password = demoPassword(process.env, () => randomBytes(9).toString('base64url'));
+  const demoPasswordHash = await argon2.hash(password);
   const adminRole = roles['ADMIN'];
 
   await prisma.user.upsert({
@@ -107,14 +113,14 @@ async function main() {
     create: {
       username: 'admin',
       email: 'admin@colegio.edu.pe',
-      passwordHash: adminPasswordHash,
+      passwordHash: demoPasswordHash,
       firstName: 'Admin',
       lastName: 'SML',
       roleId: adminRole.id,
       status: 'ACTIVE',
     },
     update: {
-      passwordHash: adminPasswordHash,
+      passwordHash: demoPasswordHash,
       status: 'ACTIVE',
       roleId: adminRole.id,
     },
@@ -180,19 +186,9 @@ async function main() {
     });
   }
 
-  const hashByPlain = new Map<string, string>();
-  async function hashOf(plain: string): Promise<string> {
-    const cached = hashByPlain.get(plain);
-    if (cached) return cached;
-    const h = await argon2.hash(plain);
-    hashByPlain.set(plain, h);
-    return h;
-  }
-
   async function upsertTeacher(opts: {
     username: string;
     email: string;
-    password: string;
     firstName: string;
     lastName: string;
     code: string;
@@ -204,7 +200,7 @@ async function main() {
       create: {
         username: opts.username,
         email: opts.email,
-        passwordHash: await hashOf(opts.password),
+        passwordHash: demoPasswordHash,
         firstName: opts.firstName,
         lastName: opts.lastName,
         phone: opts.phone,
@@ -213,7 +209,7 @@ async function main() {
       },
       update: {
         email: opts.email,
-        passwordHash: await hashOf(opts.password),
+        passwordHash: demoPasswordHash,
         firstName: opts.firstName,
         lastName: opts.lastName,
         phone: opts.phone,
@@ -232,7 +228,6 @@ async function main() {
   const carlos = await upsertTeacher({
     username: 'profesor',
     email: 'profesor@colegio.edu.pe',
-    password: 'Teacher123!',
     firstName: 'Carlos',
     lastName: 'Mendoza',
     code: 'TCH-001',
@@ -242,7 +237,6 @@ async function main() {
   const rosa = await upsertTeacher({
     username: 'rosa.quispe',
     email: 'rosa.quispe@colegio.edu.pe',
-    password: '41222333',
     firstName: 'Rosa',
     lastName: 'Quispe',
     code: 'TCH-002',
@@ -252,7 +246,6 @@ async function main() {
   const javier = await upsertTeacher({
     username: 'javier.torres',
     email: 'javier.torres@colegio.edu.pe',
-    password: '41333444',
     firstName: 'Javier',
     lastName: 'Torres',
     code: 'TCH-003',
@@ -262,7 +255,6 @@ async function main() {
   const elena = await upsertTeacher({
     username: 'elena.vargas',
     email: 'elena.vargas@colegio.edu.pe',
-    password: '41444555',
     firstName: 'Elena',
     lastName: 'Vargas',
     code: 'TCH-004',
@@ -272,7 +264,6 @@ async function main() {
   const diego = await upsertTeacher({
     username: 'diego.rojas',
     email: 'diego.rojas@colegio.edu.pe',
-    password: '41555666',
     firstName: 'Diego',
     lastName: 'Rojas',
     code: 'TCH-005',
@@ -362,7 +353,6 @@ async function main() {
     username: string;
     email: string;
     dni: string;
-    password?: string;
     firstName: string;
     lastName: string;
     relationship: string;
@@ -374,7 +364,7 @@ async function main() {
       create: {
         username: opts.username,
         email: opts.email,
-        passwordHash: await hashOf(opts.password ?? opts.dni),
+        passwordHash: demoPasswordHash,
         firstName: opts.firstName,
         lastName: opts.lastName,
         phone: opts.phone,
@@ -383,7 +373,7 @@ async function main() {
       },
       update: {
         email: opts.email,
-        passwordHash: await hashOf(opts.password ?? opts.dni),
+        passwordHash: demoPasswordHash,
         firstName: opts.firstName,
         lastName: opts.lastName,
         phone: opts.phone,
@@ -402,7 +392,6 @@ async function main() {
     username: string;
     email: string;
     dni: string;
-    password?: string;
     code: string;
     firstName: string;
     lastName: string;
@@ -416,7 +405,7 @@ async function main() {
       create: {
         username: opts.username,
         email: opts.email,
-        passwordHash: await hashOf(opts.password ?? opts.dni),
+        passwordHash: demoPasswordHash,
         firstName: opts.firstName,
         lastName: opts.lastName,
         roleId: roles['STUDENT'].id,
@@ -424,7 +413,7 @@ async function main() {
       },
       update: {
         email: opts.email,
-        passwordHash: await hashOf(opts.password ?? opts.dni),
+        passwordHash: demoPasswordHash,
         firstName: opts.firstName,
         lastName: opts.lastName,
         status: 'ACTIVE',
@@ -477,7 +466,6 @@ async function main() {
     username: 'padre',
     email: 'padre@colegio.edu.pe',
     dni: '40111222',
-    password: 'Parent123!',
     firstName: 'Luis',
     lastName: 'García',
     relationship: 'Padre',
@@ -549,7 +537,6 @@ async function main() {
     username: 'estudiante',
     email: 'estudiante@colegio.edu.pe',
     dni: '60111222',
-    password: 'Student123!',
     code: 'STU-001',
     firstName: 'Ana',
     lastName: 'García',
@@ -658,31 +645,11 @@ async function main() {
 
   console.log('✅ Seed completed!');
   console.log('\n📋 Cuentas de prueba (año 2026)');
-  console.log('  ADMIN     admin                         / Admin123!');
-  console.log('\n  DOCENTES  (usuario o correo / contraseña)');
-  console.log('  Carlos Mendoza   profesor | profesor@colegio.edu.pe     / Teacher123!');
-  console.log('  Rosa Quispe      rosa.quispe@colegio.edu.pe             / 41222333');
-  console.log('  Javier Torres    javier.torres@colegio.edu.pe           / 41333444');
-  console.log('  Elena Vargas     elena.vargas@colegio.edu.pe            / 41444555');
-  console.log('  Diego Rojas      diego.rojas@colegio.edu.pe             / 41555666');
-  console.log('\n  ALUMNOS   (código / DNI = contraseña)');
-  console.log('  Ana García       estudiante | STU-001   1ro Secundaria  / Student123!');
-  console.log('  Mateo Flores     s2026001               3ro Primaria    / 61222333');
-  console.log('  Lucía Ramos      s2026002               3ro Primaria    / 61333444');
-  console.log('  Sofía Flores     s2026003               5to Primaria    / 61444555');
-  console.log('  Diego Paredes    s2026004               5to Primaria    / 61555666');
-  console.log('  Martín Quispe    s2026005               1ro Secundaria  / 61666777');
-  console.log('  Valentina Castro s2026006               1ro Secundaria  / 61777888');
-  console.log('  Camila Herrera   s2026007               3ro Secundaria  / 61888999');
-  console.log('  Andrés Herrera   s2026008               3ro Secundaria  / 61999000');
-  console.log('\n  APODERADOS (correo / DNI = contraseña)');
-  console.log('  Luis García      padre | padre@colegio.edu.pe           / Parent123!  → Ana');
-  console.log('  Carmen Flores    carmen.flores@colegio.edu.pe           / 42123456  → Mateo y Sofía');
-  console.log('  Pedro Ramos      pedro.ramos@colegio.edu.pe             / 43234567  → Lucía');
-  console.log('  Ana Paredes      ana.paredes@colegio.edu.pe             / 44345678  → Diego');
-  console.log('  Miguel Quispe    miguel.quispe@colegio.edu.pe           / 45456789  → Martín');
-  console.log('  Patricia Castro  patricia.castro@colegio.edu.pe         / 46567890  → Valentina');
-  console.log('  Jorge Herrera    jorge.herrera@colegio.edu.pe           / 47678901  → Camila y Andrés');
+  console.log('  ADMIN       admin');
+  console.log('  DOCENTES    profesor, rosa.quispe, javier.torres, elena.vargas, diego.rojas');
+  console.log('  ALUMNOS     estudiante, s2026001 a s2026008');
+  console.log('  APODERADOS  padre, carmen.flores, pedro.ramos, ana.paredes, miguel.quispe, patricia.castro, jorge.herrera');
+  console.log(`\n🔑 Contraseña de todas: ${process.env.SEED_PASSWORD ? 'la de SEED_PASSWORD' : password}`);
 }
 
 main()

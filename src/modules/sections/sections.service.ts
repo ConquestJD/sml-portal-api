@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class CreateSectionDto {
@@ -10,6 +10,8 @@ export class CreateSectionDto {
   @ApiProperty() @IsString() academicYearId: string;
   @ApiPropertyOptional() @IsOptional() @IsNumber() capacity?: number;
 }
+
+export class UpdateSectionDto extends PartialType(CreateSectionDto) {}
 
 @Injectable()
 export class SectionsService {
@@ -24,12 +26,29 @@ export class SectionsService {
   }
 
   async create(dto: CreateSectionDto) {
-    return this.prisma.section.create({ data: dto });
+    return this.prisma.section.create({
+      data: {
+        name: dto.name,
+        grade: dto.grade,
+        level: dto.level,
+        academicYearId: dto.academicYearId,
+        capacity: dto.capacity,
+      },
+    });
   }
 
-  async update(id: string, dto: Partial<CreateSectionDto>) {
+  async update(id: string, dto: UpdateSectionDto) {
     const section = await this.prisma.section.findUnique({ where: { id } });
     if (!section) throw new NotFoundException('Section not found');
-    return this.prisma.section.update({ where: { id }, data: dto });
+    return this.prisma.section.update({
+      where: { id },
+      data: {
+        name: dto.name,
+        grade: dto.grade,
+        level: dto.level,
+        academicYearId: dto.academicYearId,
+        capacity: dto.capacity,
+      },
+    });
   }
 }

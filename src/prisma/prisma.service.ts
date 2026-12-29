@@ -1,11 +1,16 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 
+/** El hash de la contraseña nunca sale en una consulta salvo que se pida con `omit: { passwordHash: false }`. */
+const HIDDEN_FIELDS = { user: { passwordHash: true } } as const;
+
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService
+  extends PrismaClient<Prisma.PrismaClientOptions & { omit: typeof HIDDEN_FIELDS }>
+  implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   private pool: Pool;
 
@@ -17,6 +22,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     super({
       adapter,
+      omit: HIDDEN_FIELDS,
       log: [
         { emit: 'stdout', level: 'error' },
         { emit: 'stdout', level: 'warn' },

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { AcademicYearsService, CreateAcademicYearDto } from './academic-years.service';
+import { AcademicYearsService, CreateAcademicYearDto, UpdateAcademicYearDto } from './academic-years.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 
@@ -25,7 +25,7 @@ export class AcademicYearsController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar año académico' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateAcademicYearDto>) {
+  update(@Param('id') id: string, @Body() dto: UpdateAcademicYearDto) {
     return this.service.update(id, dto);
   }
 

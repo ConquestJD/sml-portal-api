@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
+import { loadVisibleAssignmentIds } from '../student-portal/student-course-access.helper';
+import { CreateConversationDto, QueryConversationsDto } from './dto/messaging.dto';
 
 @Injectable()
 export class MessagingService {
@@ -12,7 +13,7 @@ export class MessagingService {
    * Parents see conversations by childId.
    * Filtering is done by participant lookup.
    */
-  async getConversations(userId: string, userRole: string, query: { courseId?: string; childId?: string }) {
+  async getConversations(userId: string, userRole: string, query: QueryConversationsDto) {
     // Resolve participant identifier based on role
     let participantFilter: any = {};
 
@@ -40,23 +41,15 @@ export class MessagingService {
 
       const student = await this.prisma.student.findUnique({
         where: { id: childId },
-        select: { id: true, grade: true, level: true },
+        select: { id: true, grade: true, level: true, status: true },
       });
       if (!student) return [];
 
-      const enrollment = await this.prisma.enrollment.findFirst({
-        where: { studentId: childId, status: 'ACTIVE' },
-        include: { section: true },
-        orderBy: { enrolledAt: 'desc' },
-      });
-      const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
-      if (!visibleWhere) return [];
-
-      const assignmentIds = await this.prisma.teacherAssignment
-        .findMany({ where: visibleWhere, select: { id: true } })
-        .then((rows) => rows.map((r) => r.id));
+      const assignmentIds = await loadVisibleAssignmentIds(this.prisma, student);
       if (assignmentIds.length === 0) return [];
-      where.teacherAssignmentId = { in: assignmentIds };
+      where.teacherAssignmentId = query.courseId
+        ? { in: assignmentIds.filter((id) => id === query.courseId) }
+        : { in: assignmentIds };
     }
 
     const conversations = await this.prisma.conversation.findMany({
@@ -137,17 +130,48 @@ export class MessagingService {
     return { message: 'Marked as read' };
   }
 
-  async createConversation(teacherId: string, parentId: string, subject?: string, teacherAssignmentId?: string) {
+  /** Solo entre un profesor y un padre con un hijo en alguno de sus cursos. */
+  async createConversation(userId: string, userRole: string, dto: CreateConversationDto) {
+    const { teacherId, parentId } = await this.resolveParticipants(userId, userRole, dto);
+
+    const children = await this.prisma.student.findMany({
+      where: { parentLinks: { some: { parentId } } },
+      select: { id: true, grade: true, level: true, status: true },
+    });
+    const visible = await Promise.all(children.map((c) => loadVisibleAssignmentIds(this.prisma, c)));
+    const shared = await this.prisma.teacherAssignment.findFirst({
+      where: {
+        teacherId,
+        isActive: true,
+        AND: [{ id: { in: visible.flat() } }, dto.teacherAssignmentId ? { id: dto.teacherAssignmentId } : {}],
+      },
+      select: { id: true },
+    });
+    if (!shared) throw new ForbiddenException('El profesor no dicta ese curso a un hijo del apoderado.');
+
     return this.prisma.conversation.create({
       data: {
-        subject,
-        teacherAssignmentId,
+        subject: dto.subject,
+        teacherAssignmentId: dto.teacherAssignmentId,
         participants: {
           create: [{ teacherId }, { parentId }],
         },
       },
       include: { participants: true },
     });
+  }
+
+  private async resolveParticipants(userId: string, userRole: string, dto: CreateConversationDto) {
+    if (userRole === 'PARENT') {
+      const parent = await this.prisma.parent.findUnique({ where: { userId } });
+      if (!parent) throw new NotFoundException('Parent not found');
+      if (!dto.teacherId) throw new BadRequestException('Falta el profesor.');
+      return { teacherId: dto.teacherId, parentId: parent.id };
+    }
+    const teacher = await this.prisma.teacher.findUnique({ where: { userId } });
+    if (!teacher) throw new NotFoundException('Teacher not found');
+    if (!dto.parentId) throw new BadRequestException('Falta el apoderado.');
+    return { teacherId: teacher.id, parentId: dto.parentId };
   }
 
   private async validateParticipant(conversationId: string, userId: string, userRole: string) {

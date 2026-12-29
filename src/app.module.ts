@@ -1,13 +1,18 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { LOGIN_THROTTLING } from './modules/auth/login-throttling';
+import { LoginThrottlerStorage } from './modules/auth/login-throttler.storage';
+import { RedisService } from './modules/auth/redis.service';
+import { validateEnv } from './config/validate-env';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { FilesModule } from './modules/files/files.module';
+import { limitUploadSize } from './modules/files/uploads';
 import { StudentsModule } from './modules/students/students.module';
 import { ParentsModule } from './modules/parents/parents.module';
 import { TeachersModule } from './modules/teachers/teachers.module';
@@ -30,11 +35,13 @@ import { CampusAttendanceModule } from './modules/campus-attendance/campus-atten
   controllers: [AppController],
   providers: [AppService],
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     ThrottlerModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (_config: ConfigService) => ({
-        throttlers: [{ ttl: 60000, limit: 100 }],
+      imports: [AuthModule],
+      inject: [RedisService],
+      useFactory: (redis: RedisService) => ({
+        ...LOGIN_THROTTLING,
+        storage: new LoginThrottlerStorage(redis),
       }),
     }),
     PrismaModule,
@@ -61,4 +68,8 @@ import { CampusAttendanceModule } from './modules/campus-attendance/campus-atten
     CampusAttendanceModule,
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(limitUploadSize).forRoutes('{*ruta}');
+  }
+}

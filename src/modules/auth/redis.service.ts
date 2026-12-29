@@ -6,7 +6,7 @@ import Redis from 'ioredis';
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private client: Redis | null = null;
-  private enabled = false;
+  private down = false;
 
   constructor(private config: ConfigService) {}
 
@@ -27,27 +27,22 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       maxRetriesPerRequest: 1,
       connectTimeout: 2000,
       enableOfflineQueue: false,
-      retryStrategy: (times) => (times > 2 ? null : 150),
+      // Reintenta siempre: si se rindiera, una caída breve dejaría sin renovar sesiones hasta reiniciar.
+      retryStrategy: (times) => Math.min(times * 200, 10_000),
     });
 
-    this.client.on('connect', () => {
-      this.enabled = true;
+    this.client.on('ready', () => {
+      this.down = false;
       this.logger.log('Redis connected');
     });
+    // Salta en cada reintento: se registra solo el primero de cada caída.
     this.client.on('error', (err) => {
-      this.enabled = false;
-      this.logger.warn(`Redis no disponible: ${err.message}`);
+      if (!this.down) this.logger.warn(`Redis no disponible: ${err.message}. Se sigue sin él y se reintenta.`);
+      this.down = true;
     });
 
-    void this.client.connect().then(
-      () => {
-        this.enabled = true;
-      },
-      (err: Error) => {
-        this.enabled = false;
-        this.logger.warn(`No se pudo conectar a Redis (${err.message}). Continuando sin caché.`);
-      },
-    );
+    // El fallo ya lo registra el evento 'error'.
+    void this.client.connect().catch(() => undefined);
   }
 
   async onModuleDestroy() {
@@ -106,6 +101,6 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   private ready(): boolean {
-    return this.enabled && !!this.client;
+    return this.client?.status === 'ready';
   }
 }

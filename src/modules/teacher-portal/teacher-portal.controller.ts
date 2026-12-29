@@ -22,12 +22,30 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { Response } from 'express';
+import { DocumentsPipe, PHOTO_UPLOAD, uploadLimit } from '../files/uploads';
 import { TeacherPortalService } from './teacher-portal.service';
+import { UpdateGradeDto } from './dto/update-grade.dto';
+import {
+  CreateCourseAnnouncementDto,
+  CreateExamDto,
+  CreateTaskDto,
+  GradeStudentSubmissionDto,
+  GradeSubmissionDto,
+  QuerySubmissionsDto,
+  QueryTeacherCoursesDto,
+  QueryTeacherTasksDto,
+  SaveAttendanceDto,
+  SaveExamScoresDto,
+  SaveGradeDto,
+  SaveGradesBulkDto,
+  SaveMaterialDto,
+  UpdateExamDto,
+  UpdateTaskDto,
+  UpdateTeacherProfileDto,
+} from './dto/teacher-portal.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 import { CurrentUser, JwtPayload } from '../../common/decorators/current-user.decorator';
-
-const MULTER_OPTS = { limits: { fileSize: 50 * 1024 * 1024 } };
 
 @ApiTags('Teacher Portal')
 @ApiBearerAuth('access-token')
@@ -40,7 +58,7 @@ export class TeacherPortalController {
 
   @Get('courses')
   @ApiOperation({ summary: 'Mis cursos activos' })
-  getCourses(@CurrentUser() user: JwtPayload, @Query() query: any) {
+  getCourses(@CurrentUser() user: JwtPayload, @Query() query: QueryTeacherCoursesDto) {
     return this.service.getCourses(user.sub, query);
   }
 
@@ -96,7 +114,7 @@ export class TeacherPortalController {
 
   @Get('courses/:courseId/tasks')
   @ApiOperation({ summary: 'Listar tareas del curso' })
-  getTasks(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Query() query: any) {
+  getTasks(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Query() query: QueryTeacherTasksDto) {
     return this.service.getTasks(user.sub, courseId, query);
   }
 
@@ -107,14 +125,14 @@ export class TeacherPortalController {
   }
 
   @Post('courses/:courseId/tasks')
-  @UseInterceptors(FilesInterceptor('files', 5, MULTER_OPTS))
+  @UseInterceptors(FilesInterceptor('files', 5, uploadLimit(25)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Crear tarea (con adjuntos opcionales)' })
   createTask(
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
-    @Body() body: any,
-    @UploadedFiles() files: Express.Multer.File[],
+    @Body() body: CreateTaskDto,
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
   ) {
     return this.service.createTask(user.sub, courseId, body, files);
   }
@@ -125,7 +143,7 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('taskId') taskId: string,
-    @Body() body: any,
+    @Body() body: UpdateTaskDto,
   ) {
     return this.service.updateTask(user.sub, courseId, taskId, body);
   }
@@ -148,7 +166,7 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('taskId') taskId: string,
-    @Query() query: any,
+    @Query() query: QuerySubmissionsDto,
   ) {
     return this.service.getSubmissions(user.sub, courseId, taskId, query);
   }
@@ -160,7 +178,7 @@ export class TeacherPortalController {
     @Param('courseId') courseId: string,
     @Param('taskId') taskId: string,
     @Param('submissionId') submissionId: string,
-    @Body() body: { score: number; feedback?: string },
+    @Body() body: GradeSubmissionDto,
   ) {
     return this.service.gradeSubmission(user.sub, courseId, taskId, submissionId, body);
   }
@@ -171,7 +189,7 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('taskId') taskId: string,
-    @Body() body: { studentId: string; score: number; feedback?: string },
+    @Body() body: GradeStudentSubmissionDto,
   ) {
     return this.service.gradeStudentSubmission(user.sub, courseId, taskId, body);
   }
@@ -244,7 +262,7 @@ export class TeacherPortalController {
 
   @Post('courses/:courseId/attendance')
   @ApiOperation({ summary: 'Registrar/actualizar asistencia' })
-  saveAttendance(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+  saveAttendance(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: SaveAttendanceDto) {
     return this.service.saveAttendance(user.sub, courseId, body.records);
   }
 
@@ -264,7 +282,7 @@ export class TeacherPortalController {
 
   @Post('courses/:courseId/grades')
   @ApiOperation({ summary: 'Registrar/actualizar nota' })
-  saveGrade(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+  saveGrade(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: SaveGradeDto) {
     return this.service.saveGrade(user.sub, courseId, body);
   }
 
@@ -274,14 +292,14 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('gradeId') gradeId: string,
-    @Body() body: any,
+    @Body() dto: UpdateGradeDto,
   ) {
-    return this.service.updateGrade(user.sub, courseId, gradeId, body);
+    return this.service.updateGrade(user.sub, courseId, gradeId, dto);
   }
 
   @Post('courses/:courseId/grades/bulk')
   @ApiOperation({ summary: 'Registrar notas de un bimestre en lote' })
-  saveGradesBulk(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+  saveGradesBulk(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: SaveGradesBulkDto) {
     return this.service.saveGradesBulk(user.sub, courseId, body);
   }
 
@@ -305,7 +323,7 @@ export class TeacherPortalController {
 
   @Post('courses/:courseId/exams')
   @ApiOperation({ summary: 'Crear examen' })
-  createExam(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: any) {
+  createExam(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: CreateExamDto) {
     return this.service.createExam(user.sub, courseId, body);
   }
 
@@ -315,7 +333,7 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('examId') examId: string,
-    @Body() body: any,
+    @Body() body: UpdateExamDto,
   ) {
     return this.service.updateExam(user.sub, courseId, examId, body);
   }
@@ -336,7 +354,7 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('examId') examId: string,
-    @Body() body: any,
+    @Body() body: SaveExamScoresDto,
   ) {
     return this.service.saveExamScores(user.sub, courseId, examId, body);
   }
@@ -350,14 +368,14 @@ export class TeacherPortalController {
   }
 
   @Post('courses/:courseId/materials')
-  @UseInterceptors(FilesInterceptor('files', 10, MULTER_OPTS))
+  @UseInterceptors(FilesInterceptor('files', 10, uploadLimit(50)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Subir material al curso' })
   createMaterial(
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
-    @Body() body: any,
-    @UploadedFiles() files: Express.Multer.File[],
+    @Body() body: SaveMaterialDto,
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
   ) {
     return this.service.createMaterial(user.sub, courseId, body, files);
   }
@@ -368,20 +386,20 @@ export class TeacherPortalController {
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('materialId') materialId: string,
-    @Body() body: any,
+    @Body() body: SaveMaterialDto,
   ) {
     return this.service.updateMaterial(user.sub, courseId, materialId, body);
   }
 
   @Post('courses/:courseId/materials/:materialId/files')
-  @UseInterceptors(FilesInterceptor('files', 10, MULTER_OPTS))
+  @UseInterceptors(FilesInterceptor('files', 10, uploadLimit(50)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Añadir archivos a un material existente' })
   addMaterialFiles(
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
     @Param('materialId') materialId: string,
-    @UploadedFiles() files: Express.Multer.File[],
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
   ) {
     return this.service.addMaterialFiles(user.sub, courseId, materialId, files);
   }
@@ -414,26 +432,16 @@ export class TeacherPortalController {
   }
 
   @Post('courses/:courseId/announcements')
-  @UseInterceptors(FilesInterceptor('files', 5, { limits: { fileSize: 20 * 1024 * 1024 } }))
+  @UseInterceptors(FilesInterceptor('files', 5, uploadLimit(20)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Publicar comunicado al curso (alumnos y padres), envío inmediato' })
   createCourseAnnouncement(
     @CurrentUser() user: JwtPayload,
     @Param('courseId') courseId: string,
-    @Body() body: any,
-    @UploadedFiles() files: Express.Multer.File[],
+    @Body() body: CreateCourseAnnouncementDto,
+    @UploadedFiles(DocumentsPipe) files: Express.Multer.File[],
   ) {
-    return this.service.createCourseAnnouncement(
-      user.sub,
-      courseId,
-      {
-        title: body?.title,
-        content: body?.content,
-        type: body?.type,
-        priority: body?.priority,
-      },
-      files,
-    );
+    return this.service.createCourseAnnouncement(user.sub, courseId, body, files);
   }
 
   // ── PROFILE ────────────────────────────────────────────────────────────────
@@ -446,12 +454,12 @@ export class TeacherPortalController {
 
   @Put('profile')
   @ApiOperation({ summary: 'Actualizar perfil' })
-  updateProfile(@CurrentUser() user: JwtPayload, @Body() body: any) {
+  updateProfile(@CurrentUser() user: JwtPayload, @Body() body: UpdateTeacherProfileDto) {
     return this.service.updateProfile(user.sub, body);
   }
 
   @Post('profile/photo')
-  @UseInterceptors(FileInterceptor('photo', MULTER_OPTS))
+  @UseInterceptors(FileInterceptor('photo', PHOTO_UPLOAD))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Subir foto de perfil' })
   uploadProfilePhoto(@CurrentUser() user: JwtPayload, @UploadedFile() file: Express.Multer.File) {

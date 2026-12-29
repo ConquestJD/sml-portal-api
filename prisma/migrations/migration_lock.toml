@@ -1,0 +1,2 @@
+# Lo genera Prisma y debe estar en Git.
+provider = "postgresql"

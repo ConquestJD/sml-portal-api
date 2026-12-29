@@ -1,6 +1,7 @@
-const { spawn, spawnSync } = require("child_process");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { migrate } = require("./migrate.cjs");
 
 const databaseUrl =
   process.env.DATABASE_URL ||
@@ -32,14 +33,9 @@ if (/127\.0\.0\.1|localhost/i.test(databaseUrl)) {
 
 process.env.DATABASE_URL = databaseUrl;
 
-const push = spawnSync("npx", ["prisma", "db", "push"], {
-  stdio: "inherit",
-  env: process.env,
-  shell: true,
-});
-
-if (push.status !== 0) {
-  process.exit(push.status ?? 1);
+if (!migrate()) {
+  console.error("No se pudieron aplicar las migraciones. La API no arranca.");
+  process.exit(1);
 }
 
 const entryCandidates = ["dist/main.js", "dist/src/main.js"];
