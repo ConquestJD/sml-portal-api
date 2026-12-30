@@ -685,6 +685,46 @@ export class TeacherPortalService {
   }
 
   /**
+   * Quita la calificación (nota y comentario) y conserva la entrega con sus archivos. En una tarea
+   * EN_CLASE la fila puede existir solo por la nota: entonces se borra, para que la tarea vuelva a
+   * constar como pendiente. Devuelve la fila tal como queda en el listado de entregas.
+   */
+  async deleteSubmissionGrade(userId: string, assignmentId: string, taskId: string, submissionId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const task = await this.prisma.task.findFirst({ where: { id: taskId, teacherAssignmentId: assignmentId } });
+    if (!task) throw new NotFoundException('Task not found');
+
+    const include = {
+      student: { select: STUDENT_FOR_TEACHER },
+      attachments: true,
+    };
+    const submission = await this.prisma.submission.findFirst({ where: { id: submissionId, taskId }, include });
+    if (!submission) throw new NotFoundException('Submission not found');
+    if (submission.status !== 'GRADED' && submission.score === null) {
+      throw new NotFoundException('Esta entrega no tiene nota.');
+    }
+
+    const ungraded = { score: null, feedback: null, gradedAt: null };
+    const delivered =
+      submission.submittedAt !== null ||
+      submission.submitCount > 0 ||
+      Boolean(submission.content) ||
+      submission.attachments.length > 0;
+    if (!delivered) {
+      await this.prisma.submission.delete({ where: { id: submissionId } });
+      return { ...submission, ...ungraded, id: null as string | null, status: 'PENDING' as const };
+    }
+
+    return this.prisma.submission.update({
+      where: { id: submissionId },
+      data: { ...ungraded, status: 'SUBMITTED' },
+      include,
+    });
+  }
+
+  /**
    * Presigned URL para que el docente descargue un adjunto de entrega
    * (misma lógica que el portal del estudiante).
    */
@@ -831,6 +871,17 @@ export class TeacherPortalService {
       where: { id: gradeId },
       data: { score: dto.score, notes: dto.notes },
     });
+  }
+
+  async deleteGrade(userId: string, assignmentId: string, gradeId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const grade = await this.prisma.grade.findFirst({ where: { id: gradeId, teacherAssignmentId: assignmentId } });
+    if (!grade) throw new NotFoundException('Grade not found');
+
+    await this.prisma.grade.delete({ where: { id: gradeId } });
+    return { deleted: true };
   }
 
   async saveGradesBulk(
@@ -1011,6 +1062,19 @@ export class TeacherPortalService {
     );
 
     return this.getExam(userId, assignmentId, examId);
+  }
+
+  async deleteExamScore(userId: string, assignmentId: string, examId: string, studentId: string) {
+    const teacher = await this.getTeacherByUserId(userId);
+    await this.validateAssignment(teacher.id, assignmentId);
+
+    const score = await this.prisma.examScore.findFirst({
+      where: { examId, studentId, exam: { teacherAssignmentId: assignmentId } },
+    });
+    if (!score) throw new NotFoundException('Nota no encontrada');
+
+    await this.prisma.examScore.delete({ where: { id: score.id } });
+    return { deleted: true };
   }
 
   // ── MATERIALS ─────────────────────────────────────────────────────────────

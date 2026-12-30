@@ -88,28 +88,6 @@ export class StudentsService {
       this.prisma.student.count({ where }),
     ]);
 
-    const missingEnrollment = data.filter(
-      (s) => s.status === 'ACTIVE' && !(s.enrollments?.length) && (s.grade || '').trim(),
-    );
-    for (const student of missingEnrollment) {
-      try {
-        await this.ensureCurrentYearEnrollment(student.id, student.grade, student.level);
-      } catch {
-        // Sin año vigente o grado, se deja sin matrícula.
-      }
-    }
-    if (missingEnrollment.length && year) {
-      const fresh = await this.prisma.enrollment.findMany({
-        where: { studentId: { in: missingEnrollment.map((s) => s.id) }, academicYearId: year.id },
-        include: { section: true, academicYear: true },
-      });
-      const byStudent = new Map(fresh.map((e) => [e.studentId, e]));
-      for (const student of data) {
-        const enrollment = byStudent.get(student.id);
-        if (enrollment && !student.enrollments.length) student.enrollments.push(enrollment);
-      }
-    }
-
     const activeEnrollments = data.flatMap((s) =>
       s.enrollments
         .filter((e) => e.status === 'ACTIVE')
@@ -170,6 +148,10 @@ export class StudentsService {
   async create(dto: CreateStudentDto) {
     if (!(dto.grade || '').trim()) {
       throw new BadRequestException('El grado es obligatorio: el alumno se matricula en el año vigente.');
+    }
+    const activeYear = await this.prisma.academicYear.findFirst({ where: { status: 'ACTIVE' } });
+    if (!activeYear) {
+      throw new BadRequestException('No hay un año académico activo. Activa uno antes de registrar alumnos.');
     }
 
     const email = normalizeEmail(dto.email);
@@ -541,9 +523,7 @@ export class StudentsService {
         data: { status: UserStatus.ACTIVE },
       }),
     ]);
-    if (student.grade) {
-      await this.ensureCurrentYearEnrollment(id, student.grade, student.level);
-    }
+    // Solo devuelve el acceso: la matrícula y el grado del año los decide el administrador aparte.
     return this.findOne(id);
   }
 

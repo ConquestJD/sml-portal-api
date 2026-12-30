@@ -22,7 +22,7 @@ import { normalizeEmail, normalizeUsername } from '../../common/utils/username.u
 import { allocateUsernameFromEmail } from '../../common/utils/user-lookup.util';
 import { isInitialLikePassword } from '../../common/utils/initial-password.util';
 import { ensureRolesAndPermissions } from './ensure-rbac';
-import { ensureDefaultAcademicYear } from './ensure-academic-year';
+import { ensureInitialAcademicYear } from './ensure-academic-year';
 
 /** Únicas consultas que leen el hash de la contraseña: entrar y cambiarla. */
 const WITH_HASH = { include: { role: true }, omit: { passwordHash: false } } as const;
@@ -52,7 +52,7 @@ export class AuthService implements OnApplicationBootstrap {
       await ensureRolesAndPermissions(this.prisma);
     }
 
-    await ensureDefaultAcademicYear(this.prisma);
+    await ensureInitialAcademicYear(this.prisma);
 
     const userCount = await this.prisma.user.count();
     if (userCount > 0) return;

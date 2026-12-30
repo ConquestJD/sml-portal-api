@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
 import { AcademicYearStatus } from '@prisma/client';
-import { ensureDefaultAcademicYear } from '../auth/ensure-academic-year';
+import { saveAcademicYear } from '../auth/ensure-academic-year';
 
 export class CreateAcademicYearDto {
   @ApiProperty({ example: '2025' }) @IsString() name: string;
@@ -19,7 +19,6 @@ export class AcademicYearsService {
   constructor(private prisma: PrismaService) {}
 
   async findAll() {
-    await ensureDefaultAcademicYear(this.prisma);
     return this.prisma.academicYear.findMany({
       include: { _count: { select: { periods: true, enrollments: true } } },
       orderBy: { startDate: 'desc' },
@@ -27,28 +26,32 @@ export class AcademicYearsService {
   }
 
   async create(dto: CreateAcademicYearDto) {
-    return this.prisma.academicYear.create({
-      data: {
-        name: dto.name,
-        startDate: new Date(dto.startDate),
-        endDate: new Date(dto.endDate),
-        status: dto.status,
-      },
-    });
+    return saveAcademicYear(this.prisma, (tx) =>
+      tx.academicYear.create({
+        data: {
+          name: dto.name,
+          startDate: new Date(dto.startDate),
+          endDate: new Date(dto.endDate),
+          status: dto.status,
+        },
+      }),
+    );
   }
 
   async update(id: string, dto: UpdateAcademicYearDto) {
     const ay = await this.prisma.academicYear.findUnique({ where: { id } });
     if (!ay) throw new NotFoundException('Academic year not found');
-    return this.prisma.academicYear.update({
-      where: { id },
-      data: {
-        ...(dto.name && { name: dto.name }),
-        ...(dto.startDate && { startDate: new Date(dto.startDate) }),
-        ...(dto.endDate && { endDate: new Date(dto.endDate) }),
-        ...(dto.status && { status: dto.status }),
-      },
-    });
+    return saveAcademicYear(this.prisma, (tx) =>
+      tx.academicYear.update({
+        where: { id },
+        data: {
+          ...(dto.name && { name: dto.name }),
+          ...(dto.startDate && { startDate: new Date(dto.startDate) }),
+          ...(dto.endDate && { endDate: new Date(dto.endDate) }),
+          ...(dto.status && { status: dto.status }),
+        },
+      }),
+    );
   }
 
   async getPeriods(id: string) {

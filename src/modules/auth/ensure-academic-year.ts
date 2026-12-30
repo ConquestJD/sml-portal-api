@@ -1,66 +1,75 @@
-import { AcademicYearStatus } from '@prisma/client';
+import { AcademicYear, AcademicYearStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
-function calendarYear(date = new Date()): number {
-  return date.getFullYear();
+const ACADEMIC_YEAR_LOCK = 7_240_502;
+
+const BIMESTERS = [
+  { name: 'I Bimestre', start: '03-01', end: '04-30' },
+  { name: 'II Bimestre', start: '05-01', end: '06-30' },
+  { name: 'III Bimestre', start: '07-15', end: '09-30' },
+  { name: 'IV Bimestre', start: '10-01', end: '12-20' },
+];
+
+/** Bimestres habituales; el primero y el último se ajustan al inicio y al fin del año. */
+function defaultPeriods(year: AcademicYear) {
+  const calendarYear = year.startDate.getUTCFullYear();
+  const periods = BIMESTERS.map((b, i) => ({
+    academicYearId: year.id,
+    name: b.name,
+    startDate: new Date(`${calendarYear}-${b.start}`),
+    endDate: new Date(`${calendarYear}-${b.end}`),
+    order: i + 1,
+  }));
+  const first = periods[0];
+  const last = periods[periods.length - 1];
+  if (year.startDate < first.endDate) first.startDate = year.startDate;
+  if (year.endDate > last.startDate) last.endDate = year.endDate;
+  return periods;
 }
 
-function yearBounds(year: number) {
-  return {
-    name: String(year),
-    startDate: new Date(`${year}-03-01`),
-    endDate: new Date(`${year}-12-20`),
-    periods: [
-      { name: 'I Bimestre', startDate: `${year}-03-01`, endDate: `${year}-04-30`, order: 1 },
-      { name: 'II Bimestre', startDate: `${year}-05-01`, endDate: `${year}-06-30`, order: 2 },
-      { name: 'III Bimestre', startDate: `${year}-07-15`, endDate: `${year}-09-30`, order: 3 },
-      { name: 'IV Bimestre', startDate: `${year}-10-01`, endDate: `${year}-12-20`, order: 4 },
-    ],
-  };
-}
+/**
+ * Guarda un año lectivo. Si queda activo, cierra los demás y crea sus bimestres si no tiene
+ * ninguno, todo en la misma transacción. El bloqueo evita que dos cambios a la vez dejen dos activos.
+ */
+export function saveAcademicYear(
+  prisma: PrismaService,
+  write: (tx: Prisma.TransactionClient) => Promise<AcademicYear>,
+): Promise<AcademicYear> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ACADEMIC_YEAR_LOCK})`;
+    const year = await write(tx);
+    if (year.status !== AcademicYearStatus.ACTIVE) return year;
 
-/** Garantiza el año lectivo del calendario actual (marzo–diciembre) y sus bimestres. */
-export async function ensureDefaultAcademicYear(prisma: PrismaService) {
-  const bounds = yearBounds(calendarYear());
-
-  let year = await prisma.academicYear.findFirst({
-    where: { name: bounds.name },
-    orderBy: { startDate: 'desc' },
+    await tx.academicYear.updateMany({
+      where: { id: { not: year.id }, status: AcademicYearStatus.ACTIVE },
+      data: { status: AcademicYearStatus.CLOSED },
+    });
+    if ((await tx.period.count({ where: { academicYearId: year.id } })) === 0) {
+      await tx.period.createMany({ data: defaultPeriods(year) });
+    }
+    return year;
   });
+}
 
-  if (!year) {
-    year = await prisma.academicYear.create({
+/**
+ * Crea el año del calendario (marzo a diciembre) solo si la base no tiene ninguno.
+ * A partir de ahí el año activo lo decide el administrador: nunca cambia por la fecha.
+ */
+export async function ensureInitialAcademicYear(prisma: PrismaService): Promise<void> {
+  if ((await prisma.academicYear.count()) > 0) return;
+
+  const name = String(new Date().getUTCFullYear());
+  await saveAcademicYear(prisma, async (tx) => {
+    // Otra copia de la API pudo crearlo mientras esta esperaba el bloqueo.
+    const existing = await tx.academicYear.findFirst({ orderBy: { startDate: 'desc' } });
+    if (existing) return existing;
+    return tx.academicYear.create({
       data: {
-        name: bounds.name,
-        startDate: bounds.startDate,
-        endDate: bounds.endDate,
+        name,
+        startDate: new Date(`${name}-03-01`),
+        endDate: new Date(`${name}-12-20`),
         status: AcademicYearStatus.ACTIVE,
       },
     });
-  } else if (year.status !== AcademicYearStatus.ACTIVE) {
-    year = await prisma.academicYear.update({
-      where: { id: year.id },
-      data: { status: AcademicYearStatus.ACTIVE },
-    });
-  }
-
-  await prisma.academicYear.updateMany({
-    where: { id: { not: year.id }, status: AcademicYearStatus.ACTIVE },
-    data: { status: AcademicYearStatus.CLOSED },
   });
-
-  const periodCount = await prisma.period.count({ where: { academicYearId: year.id } });
-  if (periodCount === 0) {
-    await prisma.period.createMany({
-      data: bounds.periods.map((p) => ({
-        academicYearId: year.id,
-        name: p.name,
-        startDate: new Date(p.startDate),
-        endDate: new Date(p.endDate),
-        order: p.order,
-      })),
-    });
-  }
-
-  return year;
 }
