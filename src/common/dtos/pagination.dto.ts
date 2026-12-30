@@ -24,5 +24,6 @@ export function buildPaginationMeta(total: number, page: number, pageSize: numbe
 }
 
 export function paginationToSkipTake(page: number, pageSize: number) {
-  return { skip: (page - 1) * pageSize, take: pageSize };
+  const take = Math.min(Math.max(Math.trunc(pageSize) || 20, 1), 500);
+  return { skip: (Math.max(Math.trunc(page) || 1, 1) - 1) * take, take };
 }

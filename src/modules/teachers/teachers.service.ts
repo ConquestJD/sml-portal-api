@@ -1,7 +1,8 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { hashPassword } from '../../common/utils/password.util';
-import { CreateTeacherDto, QueryTeachersDto } from './dto/create-teacher.dto';
+import { generateTemporaryPassword } from '../../common/utils/initial-password.util';
+import { CreateTeacherDto, QueryTeachersDto, UpdateTeacherDto } from './dto/create-teacher.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
 import { normalizeEmail } from '../../common/utils/username.util';
 import { allocateUsernameFromEmail, assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
@@ -51,11 +52,6 @@ export class TeachersService {
       throw new BadRequestException('El correo es obligatorio: es el usuario de acceso al portal.');
     }
 
-    const dni = (dto.dni || '').replace(/\D/g, '');
-    if (dni.length < 8) {
-      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
-    }
-
     const teacherRole = await this.prisma.role.findUnique({ where: { name: 'TEACHER' } });
     if (!teacherRole) throw new BadRequestException('TEACHER role not configured');
 
@@ -66,12 +62,14 @@ export class TeachersService {
     const existingCode = await this.prisma.teacher.findUnique({ where: { teacherCode } });
     if (existingCode) throw new ConflictException('Teacher code already exists');
 
-    const passwordHash = await hashPassword(dni);
+    const tempPassword = generateTemporaryPassword();
+    const passwordHash = await hashPassword(tempPassword);
     await this.prisma.user.create({
       data: {
         username,
         email,
         passwordHash,
+        mustChangePassword: true,
         firstName: dto.firstName,
         lastName: dto.lastName,
         phone: dto.phone,
@@ -82,7 +80,7 @@ export class TeachersService {
       },
     });
 
-    return this.prisma.teacher.findUnique({
+    const teacher = await this.prisma.teacher.findUnique({
       where: { teacherCode },
       include: {
         user: {
@@ -100,6 +98,7 @@ export class TeachersService {
         assignments: { include: { course: true, section: true } },
       },
     });
+    return { ...teacher, tempPassword };
   }
 
   async findOne(id: string) {
@@ -120,7 +119,7 @@ export class TeachersService {
     return teacher;
   }
 
-  async update(id: string, dto: Partial<CreateTeacherDto>) {
+  async update(id: string, dto: UpdateTeacherDto) {
     const teacher = await this.prisma.teacher.findUnique({ where: { id } });
     if (!teacher) throw new NotFoundException('Teacher not found');
 

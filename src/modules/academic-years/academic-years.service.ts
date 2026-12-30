@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
 import { AcademicYearStatus } from '@prisma/client';
 import { ensureDefaultAcademicYear } from '../auth/ensure-academic-year';
@@ -11,6 +11,8 @@ export class CreateAcademicYearDto {
   @ApiProperty() @IsDateString() endDate: string;
   @ApiPropertyOptional({ enum: AcademicYearStatus }) @IsOptional() @IsEnum(AcademicYearStatus) status?: AcademicYearStatus;
 }
+
+export class UpdateAcademicYearDto extends PartialType(CreateAcademicYearDto) {}
 
 @Injectable()
 export class AcademicYearsService {
@@ -35,7 +37,7 @@ export class AcademicYearsService {
     });
   }
 
-  async update(id: string, dto: Partial<CreateAcademicYearDto>) {
+  async update(id: string, dto: UpdateAcademicYearDto) {
     const ay = await this.prisma.academicYear.findUnique({ where: { id } });
     if (!ay) throw new NotFoundException('Academic year not found');
     return this.prisma.academicYear.update({

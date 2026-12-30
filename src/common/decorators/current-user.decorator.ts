@@ -5,6 +5,8 @@ export interface JwtPayload {
   username: string;
   email?: string | null;
   role: string;
+  mustChangePassword?: boolean;
+  tokenVersion?: number;
   iat?: number;
   exp?: number;
 }

@@ -1,6 +1,6 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsDateString, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsEmail, IsEnum, IsObject, IsOptional, IsString, MinLength } from 'class-validator';
 import { StudentStatus } from '@prisma/client';
 import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
 
@@ -22,7 +22,7 @@ export class CreateStudentDto {
   email?: string;
 
   @ApiPropertyOptional({
-    description: 'Opcional e ignorado en el alta: la contraseña es el DNI del alumno (solo dígitos).',
+    description: 'Opcional e ignorado en el alta: la contraseña temporal la genera el servidor.',
   })
   @IsOptional()
   @IsString()
@@ -49,7 +49,7 @@ export class CreateStudentDto {
   @IsString()
   studentCode?: string;
 
-  @ApiProperty({ example: '74123456', description: 'DNI del alumno. Obligatorio: también es la contraseña inicial (solo dígitos).' })
+  @ApiProperty({ example: '74123456', description: 'DNI del alumno. Obligatorio (solo dígitos).' })
   @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '') : value))
   @IsString()
   @MinLength(8, { message: 'dni must have at least 8 digits' })
@@ -89,6 +89,17 @@ export class CreateStudentDto {
   @IsOptional()
   @IsString()
   medicalNotes?: string;
+}
+
+export class UpdateStudentDto extends PartialType(CreateStudentDto) {}
+
+export class ImportStudentsDto {
+  @ApiPropertyOptional({ type: [Object] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsObject({ each: true })
+  records?: Record<string, unknown>[];
 }
 
 export class QueryStudentsDto {

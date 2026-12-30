@@ -20,7 +20,7 @@ export class CreateUserDto {
   email!: string;
 
   @ApiPropertyOptional({
-    description: 'Opcional e ignorado en el alta: la contraseña es el DNI (solo dígitos).',
+    description: 'Opcional e ignorado en el alta: la contraseña temporal la genera el servidor.',
   })
   @IsOptional()
   @IsString()
@@ -36,7 +36,7 @@ export class CreateUserDto {
 
   @ApiProperty({
     example: '45678901',
-    description: 'DNI. Obligatorio: también es la contraseña inicial (solo dígitos).',
+    description: 'DNI. Obligatorio (solo dígitos).',
   })
   @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '') : value))
   @IsString()

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { SectionsService, CreateSectionDto } from './sections.service';
+import { SectionsService, CreateSectionDto, UpdateSectionDto } from './sections.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 
@@ -25,7 +25,7 @@ export class SectionsController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar sección' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateSectionDto>) {
+  update(@Param('id') id: string, @Body() dto: UpdateSectionDto) {
     return this.sectionsService.update(id, dto);
   }
 }

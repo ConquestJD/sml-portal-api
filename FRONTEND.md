@@ -1,7 +1,7 @@
 # Guía de integración Frontend — Portal SML
 
 **Base URL:** `http://localhost:3000/api/v1`  
-**Swagger interactivo:** `http://localhost:3000/api/docs`
+**Swagger interactivo:** `http://localhost:3000/api/docs` (solo en local; en producción no se publica)
 
 ---
 
@@ -173,8 +173,9 @@ async function request(url, options) {
 | `403` | Forbidden (rol incorrecto) | Mostrar mensaje de acceso denegado |
 | `404` | Not Found | Mostrar pantalla 404 o mensaje |
 | `409` | Conflict (ej. email duplicado) | Mostrar `error.message` en campo |
+| `413` | Archivo o envío demasiado grande | Mostrar `error.message` |
 | `429` | Too Many Requests | Esperar y reintentar (rate limit) |
-| `500` | Error interno | Mostrar mensaje genérico |
+| `500` | Error interno | Mostrar `error.message`: es genérico e incluye el código `error.id`, que permite encontrar el fallo en el registro |
 
 ### Errores de validación (400)
 
@@ -253,18 +254,33 @@ const response = await fetch('/api/v1/teacher/courses/:courseId/tasks', {
 
 | Endpoint | Límite |
 |---|---|
-| Tareas / materiales del profesor | 50 MB por archivo |
+| Tareas del profesor | 25 MB por archivo |
+| Materiales del profesor | 50 MB por archivo |
 | Documentos de estudiante | 20 MB por archivo |
-| Entregas de tareas | 50 MB |
-| Justificaciones | 10 MB |
-| Adjuntos comunicados | 20 MB |
-| Foto de perfil | 50 MB |
+| Entregas de tareas | 25 MB por archivo |
+| Justificaciones | 10 MB por archivo |
+| Adjuntos comunicados | 20 MB por archivo |
+| Foto de perfil | 8 MB |
+| Cualquier envío completo | 60 MB sumando sus archivos |
+
+Si se superan, la API responde `413`.
+
+### Tipos admitidos
+
+El servidor revisa el contenido, no el nombre ni el tipo que declara el navegador. Si un archivo no se admite, responde `400` y no guarda nada del envío.
+
+- **Documentos:** PDF, Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, JPG, PNG, GIF, WebP, HEIC, MP4, MOV, WebM, MP3, M4A, OGG, WAV, ZIP y RAR.
+- **Foto de perfil:** JPG, PNG o WebP.
+
+Los PDF, imágenes, audios y videos se abren en el navegador; el resto se descarga.
 
 ---
 
 ## 6. Descarga de archivos
 
 Los endpoints de descarga responden con un **redirect HTTP 307** a una URL firmada de Cloudflare R2 con validez de 1 hora.
+
+Los adjuntos que aparecen dentro de otras respuestas (tareas, materiales, comunicados, documentos) traen en `url` un enlace firmado que también caduca en 1 hora. No lo guardes: vuelve a pedir el recurso cuando lo necesites. Solo `avatarUrl` es una dirección permanente.
 
 ```typescript
 // Opción A: abrir en nueva pestaña
@@ -296,7 +312,7 @@ a.click();
 ```json
 {
   "email": "admin@colegio.edu.pe",
-  "password": "Admin123!"
+  "password": "<contraseña>"
 }
 ```
 
@@ -370,7 +386,7 @@ a.click();
 ### POST `/auth/logout`
 
 > Requiere token  
-> Invalida el refresh token en Redis
+> Cierra todas las sesiones de la cuenta, también en otros dispositivos
 
 **Response 200:**
 ```json
@@ -386,23 +402,22 @@ a.click();
 **Request:**
 ```json
 {
-  "currentPassword": "Admin123!",
-  "newPassword": "NuevoPass456!"
+  "currentPassword": "<contraseña>",
+  "newPassword": "<nueva contraseña>"
 }
 ```
 
+La nueva debe tener al menos 8 caracteres, alguna letra, ser distinta de la actual y no contener el DNI inicial.
+
+Al cambiarla se cierran todas las sesiones, también la actual: hay que volver a llamar a `/auth/login`.
+
+**Cambio obligatorio.** El usuario que devuelven `/auth/login` y `/auth/me` incluye `mustChangePassword`. Vale `true` en las cuentas nuevas, tras un reseteo y cuando se entra con una contraseña hecha solo de números (el DNI inicial). Mientras lo sea, la API responde `403` a todo salvo `/auth/me`, `/auth/logout` y `/auth/change-password`.
+
 ---
 
-### POST `/auth/forgot-password`
+### Contraseña olvidada
 
-> Pública  
-> Rate limit: 5 intentos / minuto  
-> Siempre retorna éxito (evita enumeración de emails)
-
-**Request:**
-```json
-{ "email": "usuario@colegio.edu.pe" }
-```
+No hay una ruta pública: un administrador la restablece con `POST /users/:id/reset-password` y entrega la temporal.
 
 ---
 
@@ -423,13 +438,15 @@ Filtros disponibles: `role` (`ADMIN|TEACHER|STUDENT|PARENT`), `status` (`ACTIVE|
 ```json
 {
   "email": "nuevo@colegio.edu.pe",
-  "password": "Pass123!",
+  "dni": "45678901",
   "firstName": "Nuevo",
   "lastName": "Usuario",
   "phone": "+51999888777",
   "role": "TEACHER"
 }
 ```
+
+**Contraseña temporal.** El alta de usuarios, alumnos, profesores y padres devuelve `tempPassword` dentro de `data`, junto al perfil creado. Es aleatoria y solo aparece en esa respuesta: hay que mostrarla al administrador para que la entregue. Si se pierde, se genera otra con `reset-password`. El DNI ya no sirve como contraseña.
 
 ---
 
@@ -451,14 +468,14 @@ Valores: `ACTIVE | INACTIVE | SUSPENDED`
 
 ### POST `/users/:id/reset-password`
 
-Sin body. Genera contraseña temporal y la retorna (en producción debería enviarse por email).
+Sin body. Genera una contraseña temporal, la devuelve para que el administrador la entregue y cierra las sesiones abiertas de ese usuario.
 
 ```json
 {
   "success": true,
   "data": {
-    "message": "Password reset. Temporary password sent to user email.",
-    "tempPassword": "abc123A1!"
+    "message": "Contraseña temporal creada. Entrégasela al usuario: tendrá que cambiarla al entrar.",
+    "tempPassword": "<contraseña temporal>"
   }
 }
 ```
@@ -478,7 +495,7 @@ GET /students?grade=1ro Secundaria&section=A&status=ACTIVE&search=ana&page=1&pag
 Crea usuario + perfil de estudiante en una sola llamada.
 
 El **usuario de acceso** lo genera el backend: `s` + año + correlativo (p. ej. `s2026001`).
-La **contraseña inicial** es el DNI del alumno (solo dígitos). El campo `password` del body se ignora.
+La **contraseña inicial** es aleatoria y llega en `tempPassword`. El campo `password` del body se ignora.
 
 `username` y `studentCode` del body también se ignoran.
 
@@ -497,7 +514,7 @@ La **contraseña inicial** es el DNI del alumno (solo dígitos). El campo `passw
 }
 ```
 
-Respuesta: perfil de estudiante con `studentCode` (p. ej. `s2026001`) y `user.username` igual a ese código. El alumno inicia sesión con ese usuario y su DNI como contraseña.
+Respuesta: perfil de estudiante con `studentCode` (p. ej. `s2026001`) y `user.username` igual a ese código. El alumno inicia sesión con ese usuario y la contraseña de `tempPassword`.
 
 ### GET `/students/:id`
 
@@ -560,7 +577,7 @@ Importación masiva (skeleton, pendiente de implementar):
 ```json
 {
   "email": "ejemplo@correo.com",
-  "password": "Parent123!",
+  "password": "<contraseña>",
   "firstName": "Luis",
   "lastName": "García",
   "phone": "+51999555444",
@@ -586,7 +603,7 @@ Historial de pagos del padre.
 ```json
 {
   "email": "carlos.mendoza@colegio.edu.pe",
-  "password": "Teacher123!",
+  "password": "<contraseña>",
   "firstName": "Carlos",
   "lastName": "Mendoza",
   "teacherCode": "TCH-002",
@@ -885,7 +902,7 @@ Campo    : title           (texto)
 Campo    : description     (texto, opcional)
 Campo    : dueDate         (ISO date string, opcional)
 Campo    : maxScore        (número, default 20)
-Campo    : status          (DRAFT|PUBLISHED, default DRAFT)
+Campo    : status          (DRAFT|PUBLISHED, default PUBLISHED; el alumno no ve los DRAFT)
 Campo    : unitId          (string, opcional)
 Campo    : files           (archivo binario, hasta 5 archivos)
 ```
@@ -1110,7 +1127,7 @@ POST  /messaging/conversations
 ### Obtener conversaciones
 
 El profesor filtra por `courseId` (TeacherAssignment ID).  
-El padre filtra por `childId` (Student ID) — aunque actualmente el backend filtra por participante automáticamente.
+El padre filtra por `childId` (Student ID). Cada uno ve solo las conversaciones en las que participa.
 
 ### Enviar mensaje
 
@@ -1128,6 +1145,8 @@ El padre filtra por `childId` (Student ID) — aunque actualmente el backend fil
   "teacherAssignmentId": "clxyz_assignment"
 }
 ```
+
+El padre envía `teacherId` y el profesor `parentId`; quien la crea participa siempre con su propia identidad. Responde `403` si el profesor no dicta clase a un hijo de ese padre.
 
 ---
 
@@ -1430,6 +1449,5 @@ Cuando el front trabaja con el **portal** (`/student/*`, `/teacher/*`, `/parent/
 
 | Endpoint | Límite |
 |---|---|
-| `POST /auth/login` | 10 req / min |
-| `POST /auth/forgot-password` | 5 req / min |
-| Resto de rutas | 100 req / min (global) |
+| `POST /auth/login` | 10 por minuto y cuenta, 120 por minuto e IP |
+| Resto de rutas | Sin límite |

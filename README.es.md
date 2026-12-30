@@ -10,7 +10,7 @@ API REST del portal escolar del colegio **Santa María Laura**. Da servicio a cu
 
 | Módulo | Qué hace |
 |---|---|
-| `auth` | Login, logout, refresh token, cambio y recuperación de contraseña, foto de perfil |
+| `auth` | Login, logout, refresh token, cambio de contraseña, foto de perfil |
 | `users`, `roles` | Usuarios y permisos (solo ADMIN) |
 | `students`, `parents`, `teachers` | Gestión de estudiantes, padres y profesores |
 | `academic-years`, `sections`, `courses` | Años académicos, grados/secciones y cursos |
@@ -44,8 +44,10 @@ Copia `.env.example` a `.env` y completa:
 | `DATABASE_URL` | Conexión a PostgreSQL |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_*_EXPIRES_IN` | Firma y duración de los tokens |
 | `REDIS_URL` | Redis (si falta, el login sigue funcionando) |
-| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | Almacenamiento de archivos |
+| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Almacenamiento de archivos. El bucket de documentos debe ser privado: la API entrega enlaces que caducan |
+| `R2_PUBLIC_BUCKET`, `R2_PUBLIC_URL` | Bucket público aparte, solo para fotos de perfil |
 | `PORT`, `APP_URL`, `NODE_ENV` | Servidor |
+| `BOOTSTRAP_ADMIN_EMAIL`, `_PASSWORD`, `_FIRST_NAME`, `_LAST_NAME` | Primer administrador. Solo se usan al arrancar con la base sin usuarios; después se pueden quitar |
 
 ## Desarrollo local
 
@@ -56,11 +58,15 @@ npm run prisma:seed        # datos iniciales (año 2026, secciones, admin)
 npm run start:dev          # http://localhost:3000
 ```
 
-Swagger queda disponible en `/api/docs`.
+Swagger queda disponible en `/api/docs`, salvo en producción.
+
+Los cambios de `prisma/schema.prisma` se guardan como migraciones en `prisma/migrations` con `npm run prisma:migrate`. Si tu base local se creó con `prisma db push`, ejecuta antes `npm run prisma:migrate:prod` una vez: registra las migraciones que ya cubre y conserva los datos.
 
 ## Despliegue
 
 Railway compila la imagen (Prisma Client se genera antes de compilar Nest). La app falla al iniciar si falta `DATABASE_URL`, para no conectarse por error a localhost.
+
+Al arrancar aplica las migraciones pendientes. Si una falla, la nueva versión no arranca.
 
 ---
 

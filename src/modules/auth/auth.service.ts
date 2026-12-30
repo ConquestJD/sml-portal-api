@@ -3,12 +3,12 @@ import {
   UnauthorizedException,
   BadRequestException,
   NotFoundException,
-  ForbiddenException,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'crypto';
 import { RoleName } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../auth/redis.service';
@@ -17,18 +17,25 @@ import { hashPassword, verifyPassword } from '../../common/utils/password.util';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
-import { ForgotPasswordDto } from './dto/forgot-password.dto';
-import { BootstrapDto } from './dto/bootstrap.dto';
 import { JwtPayload } from '../../common/decorators/current-user.decorator';
 import { normalizeEmail, normalizeUsername } from '../../common/utils/username.util';
 import { allocateUsernameFromEmail } from '../../common/utils/user-lookup.util';
+import { isInitialLikePassword } from '../../common/utils/initial-password.util';
 import { ensureRolesAndPermissions } from './ensure-rbac';
 import { ensureDefaultAcademicYear } from './ensure-academic-year';
+
+/** Únicas consultas que leen el hash de la contraseña: entrar y cambiarla. */
+const WITH_HASH = { include: { role: true }, omit: { passwordHash: false } } as const;
+
+/** Identifica el bloqueo de base de datos que impide crear dos primeros administradores a la vez. */
+const FIRST_ADMIN_LOCK = 7_240_501;
 
 @Injectable()
 export class AuthService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AuthService.name);
   private readonly REFRESH_PREFIX = 'refresh:';
+  /** Con una cuenta que no existe se comprueba este hash, para que tarde lo mismo que con una real. */
+  private readonly decoyHash = hashPassword(randomBytes(32).toString('hex'));
 
   constructor(
     private prisma: PrismaService,
@@ -56,33 +63,17 @@ export class AuthService implements OnApplicationBootstrap {
     const lastName = this.config.get<string>('BOOTSTRAP_ADMIN_LAST_NAME')?.trim();
     if (!email || !password || !firstName || !lastName) {
       this.logger.warn(
-        'No hay usuarios. Crea el primer admin con POST /auth/bootstrap o variables BOOTSTRAP_ADMIN_*',
+        'No hay usuarios. Define las cuatro variables BOOTSTRAP_ADMIN_* y reinicia para crear el primer administrador.',
       );
       return;
     }
-    await this.createFirstAdmin({ email, password, firstName, lastName });
-    this.logger.log(`Primer administrador creado: ${email}`);
-  }
-
-  async bootstrapStatus() {
-    const users = await this.prisma.user.count();
-    return { initialized: users > 0 };
-  }
-
-  async bootstrapFirstAdmin(dto: BootstrapDto) {
-    const users = await this.prisma.user.count();
-    if (users > 0) {
-      throw new ForbiddenException('El portal ya está inicializado');
+    if (password.length < 8) {
+      this.logger.error('BOOTSTRAP_ADMIN_PASSWORD debe tener al menos 8 caracteres. No se creó el administrador.');
+      return;
     }
-    const email = normalizeEmail(dto.email);
-    if (!email) throw new BadRequestException('El correo es obligatorio');
-    return this.createFirstAdmin({
-      email,
-      password: dto.password,
-      firstName: dto.firstName.trim(),
-      lastName: dto.lastName.trim(),
-      phone: dto.phone,
-    });
+    if (await this.createFirstAdmin({ email, password, firstName, lastName })) {
+      this.logger.log('Primer administrador creado. Ya puedes quitar las variables BOOTSTRAP_ADMIN_*.');
+    }
   }
 
   async login(dto: LoginDto) {
@@ -93,24 +84,32 @@ export class AuthService implements OnApplicationBootstrap {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const user = username
+    let user = username
       ? await this.prisma.user.findUnique({
           where: { username },
-          include: { role: true },
+          ...WITH_HASH,
         })
       : await this.prisma.user.findUnique({
           where: { email: email! },
-          include: { role: true },
+          ...WITH_HASH,
         });
 
-    if (!user) throw new UnauthorizedException('Invalid credentials');
+    // El estado solo se revela a quien acierta la contraseña; si no, se sabría qué cuentas existen.
+    const valid = await verifyPassword(user?.passwordHash ?? (await this.decoyHash), dto.password);
+    if (!user || !valid) throw new UnauthorizedException('Invalid credentials');
     if (user.status !== 'ACTIVE')
       throw new UnauthorizedException('Account is disabled');
 
-    const valid = await verifyPassword(user.passwordHash, dto.password);
-    if (!valid) throw new UnauthorizedException('Invalid credentials');
+    // Alcanza a las cuentas creadas antes de que existiera el cambio obligatorio.
+    if (!user.mustChangePassword && isInitialLikePassword(dto.password)) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { mustChangePassword: true },
+        ...WITH_HASH,
+      });
+    }
 
-    const tokens = await this.generateTokens(user.id, user.username, user.email, user.role.name);
+    const tokens = await this.generateTokens(user);
 
     return {
       accessToken: tokens.accessToken,
@@ -119,7 +118,12 @@ export class AuthService implements OnApplicationBootstrap {
     };
   }
 
+  /** La sesión se cierra en la base de datos, así que vale aunque Redis esté caído. */
   async logout(userId: string) {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { tokenVersion: { increment: 1 } },
+    });
     await this.redis.del(`${this.REFRESH_PREFIX}${userId}`);
     return { message: 'Logged out successfully' };
   }
@@ -134,13 +138,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   async uploadProfilePhoto(userId: string, file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('Debes adjuntar una foto');
-    const okType = /^image\/(jpeg|png|webp)$/i.test(file.mimetype);
-    const okName = /\.(jpe?g|png|webp)$/i.test(file.originalname ?? '');
-    if (!okType && !okName) {
-      throw new BadRequestException('Usa una imagen JPG, PNG o WebP');
-    }
-    const result = await this.r2.upload(file, `profiles/${userId}`);
+    const result = await this.r2.uploadPublic(file, `profiles/${userId}`);
     await this.prisma.user.update({ where: { id: userId }, data: { avatarUrl: result.url } });
     return { avatarUrl: result.url };
   }
@@ -167,51 +165,34 @@ export class AuthService implements OnApplicationBootstrap {
     });
     if (!user || user.status !== 'ACTIVE')
       throw new UnauthorizedException('User not found or inactive');
+    if ((payload.tokenVersion ?? 0) !== user.tokenVersion)
+      throw new UnauthorizedException('Refresh token expired or revoked');
 
-    const tokens = await this.generateTokens(user.id, user.username, user.email, user.role.name);
+    const tokens = await this.generateTokens(user);
     return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
   }
 
   async changePassword(userId: string, dto: ChangePasswordDto) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, ...WITH_HASH });
     if (!user) throw new NotFoundException('User not found');
 
     const valid = await verifyPassword(user.passwordHash, dto.currentPassword);
     if (!valid) throw new BadRequestException('Current password is incorrect');
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException('La nueva contraseña debe ser distinta de la actual.');
+    }
+    if (isInitialLikePassword(dto.currentPassword) && dto.newPassword.includes(dto.currentPassword)) {
+      throw new BadRequestException('La nueva contraseña no puede contener la inicial (el DNI).');
+    }
 
     const newHash = await hashPassword(dto.newPassword);
-    await this.prisma.user.update({ where: { id: userId }, data: { passwordHash: newHash } });
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash: newHash, mustChangePassword: false, tokenVersion: { increment: 1 } },
+    });
     await this.redis.del(`${this.REFRESH_PREFIX}${userId}`);
 
     return { message: 'Password changed successfully' };
-  }
-
-  async forgotPassword(dto: ForgotPasswordDto) {
-    const username = normalizeUsername(dto.username);
-    const email = normalizeEmail(dto.email);
-
-    if (!username && !email) {
-      return { message: 'If the account exists, a reset link was sent' };
-    }
-
-    const user = username
-      ? await this.prisma.user.findUnique({ where: { username } })
-      : await this.prisma.user.findUnique({ where: { email: email! } });
-
-    // Always return success to avoid account enumeration cuando se recibe email.
-    if (!user) return { message: 'If the account exists, a reset link was sent' };
-
-    // Si el usuario no tiene email configurado, no hay a dónde mandar el correo.
-    if (!user.email) {
-      throw new BadRequestException(
-        'This account has no email configured. Please contact your administrator to reset it from the admin panel.',
-      );
-    }
-
-    // TODO: Generate password-reset token, store in Redis with TTL, send email
-    this.logger.log(`Password reset requested for user=${user.username} email=${user.email}`);
-
-    return { message: 'If the account exists, a reset link was sent' };
   }
 
   private async createFirstAdmin(data: {
@@ -219,37 +200,44 @@ export class AuthService implements OnApplicationBootstrap {
     password: string;
     firstName: string;
     lastName: string;
-    phone?: string;
-  }) {
+  }): Promise<boolean> {
     await ensureRolesAndPermissions(this.prisma);
-    const adminRole = await this.prisma.role.findUnique({ where: { name: RoleName.ADMIN } });
-    if (!adminRole) throw new BadRequestException('No se pudo crear el rol ADMIN');
-
     const username = await allocateUsernameFromEmail(this.prisma, data.email);
     const passwordHash = await hashPassword(data.password);
-    const user = await this.prisma.user.create({
-      data: {
-        username,
-        email: data.email,
-        passwordHash,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        phone: data.phone,
-        roleId: adminRole.id,
-        status: 'ACTIVE',
-      },
-      include: { role: true },
+
+    // Dos copias de la API pueden arrancar a la vez: solo la que obtiene el bloqueo primero lo crea.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${FIRST_ADMIN_LOCK})`;
+      if ((await tx.user.count()) > 0) return false;
+      await tx.user.create({
+        data: {
+          username,
+          email: data.email,
+          passwordHash,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          role: { connect: { name: RoleName.ADMIN } },
+          status: 'ACTIVE',
+        },
+      });
+      return true;
     });
-    return this.sanitizeUser(user);
   }
 
-  private async generateTokens(
-    userId: string,
-    username: string,
-    email: string | null,
-    role: string,
-  ) {
-    const payload: JwtPayload = { sub: userId, username, email, role };
+  private async generateTokens(user: {
+    id: string;
+    username: string;
+    email: string | null;
+    tokenVersion: number;
+    role: { name: string };
+  }) {
+    const payload: JwtPayload = {
+      sub: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role.name,
+      tokenVersion: user.tokenVersion,
+    };
 
     const accessExpires = this.config.get<string>('JWT_ACCESS_EXPIRES_IN', '15m');
     const refreshExpires = this.config.get<string>('JWT_REFRESH_EXPIRES_IN', '7d');
@@ -266,13 +254,13 @@ export class AuthService implements OnApplicationBootstrap {
     ]);
 
     const hashedRefresh = await hashPassword(refreshToken);
-    await this.redis.set(`${this.REFRESH_PREFIX}${userId}`, hashedRefresh, 7 * 24 * 60 * 60);
+    await this.redis.set(`${this.REFRESH_PREFIX}${user.id}`, hashedRefresh, 7 * 24 * 60 * 60);
 
     return { accessToken, refreshToken };
   }
 
   private sanitizeUser(user: any) {
-    const { passwordHash, ...safe } = user;
+    const { passwordHash, tokenVersion, ...safe } = user;
     return safe;
   }
 }

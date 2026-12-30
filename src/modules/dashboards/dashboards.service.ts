@@ -1,8 +1,8 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../auth/redis.service';
-import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
-import { Prisma } from '@prisma/client';
+import { FAMILY_TASK_STATUS, loadStudentCourseAccess } from '../student-portal/student-course-access.helper';
+import { audienceFor, familyAudience, publishedNow } from '../announcements/announcement-audience';
 
 @Injectable()
 export class DashboardsService {
@@ -20,20 +20,11 @@ export class DashboardsService {
 
     const student = await this.prisma.student.findUnique({
       where: { userId },
-      include: {
-        user: { select: { firstName: true, lastName: true } },
-        enrollments: {
-          where: { status: 'ACTIVE' },
-          include: { section: true, academicYear: true },
-          orderBy: { enrolledAt: 'desc' },
-          take: 1,
-        },
-      },
-    }) as any;
+      include: { user: { select: { firstName: true, lastName: true } } },
+    });
     if (!student) throw new NotFoundException('Student not found');
 
-    const enrollment = student.enrollments[0] ?? null;
-    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
+    const { enrollment, visibleWhere } = await loadStudentCourseAccess(this.prisma, student);
     const assignmentIds = visibleWhere
       ? await this.prisma.teacherAssignment
           .findMany({
@@ -51,6 +42,7 @@ export class DashboardsService {
       this.prisma.task.count({
         where: {
           teacherAssignmentId: { in: assignmentIds },
+          status: { in: FAMILY_TASK_STATUS },
           submissions: { none: { studentId: student.id } },
           dueDate: { gte: new Date() },
         },
@@ -67,7 +59,7 @@ export class DashboardsService {
         _count: { status: true },
       }),
       this.prisma.announcement.findMany({
-        where: { targetRoles: { has: 'STUDENT' } },
+        where: familyAudience('STUDENT', assignmentIds),
         include: { reads: { where: { userId } } },
         orderBy: { createdAt: 'desc' },
         take: 5,
@@ -76,7 +68,7 @@ export class DashboardsService {
 
     const data = {
       student: {
-        name: `${(student as any).user?.firstName ?? ''} ${(student as any).user?.lastName ?? ''}`.trim(),
+        name: `${student.user?.firstName ?? ''} ${student.user?.lastName ?? ''}`.trim(),
         studentCode: student.studentCode,
         section: enrollment?.section?.name,
         grade: gradeStr || null,
@@ -105,8 +97,6 @@ export class DashboardsService {
     const teacher = await this.prisma.teacher.findUnique({ where: { userId } });
     if (!teacher) throw new NotFoundException('Teacher not found');
 
-    const now = new Date();
-
     const [activeCourses, pendingToGrade, todayAttendance, recentAnnouncements, unreadComunicados] =
       await Promise.all([
         this.prisma.teacherAssignment.count({ where: { teacherId: teacher.id, isActive: true } }),
@@ -120,18 +110,13 @@ export class DashboardsService {
           where: { teacherId: teacher.id, date: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
         }),
         this.prisma.announcement.findMany({
-          where: { targetRoles: { has: 'TEACHER' } },
+          where: { AND: [publishedNow(), { targetRoles: { has: 'TEACHER' } }] },
           orderBy: { createdAt: 'desc' },
           take: 5,
         }),
         this.prisma.announcement.count({
           where: {
-            AND: [
-              { OR: [{ publishedAt: null }, { publishedAt: { lte: now } }] },
-              { OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] },
-              { OR: [{ targetRoles: { has: 'TEACHER' } }, { authorId: userId }] },
-              { reads: { none: { userId } } },
-            ],
+            AND: [await audienceFor(this.prisma, userId, 'TEACHER'), { reads: { none: { userId } } }],
           },
         }),
       ]);
@@ -231,13 +216,7 @@ export class DashboardsService {
     });
     if (!student) throw new NotFoundException('Student not found');
 
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { studentId: targetChildId, status: 'ACTIVE' },
-      include: { section: true, academicYear: true },
-      orderBy: { enrolledAt: 'desc' },
-    });
-
-    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
+    const { enrollment, visibleWhere } = await loadStudentCourseAccess(this.prisma, student);
     const assignmentIds =
       visibleWhere != null
         ? (await this.prisma.teacherAssignment.findMany({ where: visibleWhere, select: { id: true } })).map(
@@ -256,20 +235,8 @@ export class DashboardsService {
     const weekStart = new Date(y, m, day);
     weekStart.setDate(weekStart.getDate() - 6);
 
-    const now = new Date();
     // Comunicados: globales (sin curso) + los vinculados a las asignaturas del aula del hijo seleccionado
-    const annScope: Prisma.AnnouncementWhereInput =
-      assignmentIds.length > 0
-        ? { OR: [{ teacherAssignmentId: null }, { teacherAssignmentId: { in: assignmentIds } }] }
-        : { teacherAssignmentId: null };
-    const annBase: Prisma.AnnouncementWhereInput = {
-      AND: [
-        { OR: [{ publishedAt: null }, { publishedAt: { lte: now } }] },
-        { OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] },
-        { targetRoles: { has: 'PARENT' } },
-        annScope,
-      ],
-    };
+    const annBase = familyAudience('PARENT', assignmentIds);
 
     const [
       pendingPayments,
@@ -286,7 +253,7 @@ export class DashboardsService {
         : this.prisma.task.count({
             where: {
               teacherAssignmentId: { in: assignmentIds },
-              status: { in: ['PUBLISHED', 'CLOSED'] },
+              status: { in: FAMILY_TASK_STATUS },
               submissions: { none: { studentId: targetChildId } },
             },
           }),
@@ -300,10 +267,7 @@ export class DashboardsService {
       }),
       this.prisma.announcement.count({
         where: {
-          AND: [
-            ...(annBase.AND as Prisma.AnnouncementWhereInput[]),
-            { reads: { none: { userId } } },
-          ],
+          AND: [annBase, { reads: { none: { userId } } }],
         },
       }),
       this.prisma.announcement.findMany({

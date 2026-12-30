@@ -1,4 +1,11 @@
-import { Prisma } from '@prisma/client';
+import { EnrollmentStatus, Prisma, StudentStatus, TaskStatus } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+
+/** Tareas que ven alumnos y padres. Un borrador (`DRAFT`) solo lo ve el profesor. */
+export const FAMILY_TASK_STATUS: TaskStatus[] = ['PUBLISHED', 'CLOSED'];
+
+const LEFT_ENROLLMENT: EnrollmentStatus[] = ['WITHDRAWN', 'TRANSFERRED'];
+const LEFT_SCHOOL: StudentStatus[] = ['WITHDRAWN', 'GRADUATED'];
 
 export type EnrollmentForCourseAccess = {
   sectionId: string;
@@ -125,4 +132,43 @@ export function buildStudentVisibleAssignmentsWhere(
   if (!branches.length) return null;
   if (branches.length === 1) return branches[0];
   return { OR: branches };
+}
+
+export type StudentForCourseAccess = {
+  id: string;
+  grade: string | null;
+  level: string | null;
+  status: StudentStatus;
+};
+
+/**
+ * Punto único para saber qué cursos ve un alumno: portales, paneles, comunicados y mensajería.
+ * Quien se retiró o se trasladó no ve ninguno, aunque su ficha conserve el grado. Quien nunca
+ * tuvo matrícula registrada sí los ve por su grado.
+ */
+export async function loadStudentCourseAccess(prisma: PrismaService, student: StudentForCourseAccess) {
+  const enrollments = await prisma.enrollment.findMany({
+    where: { studentId: student.id },
+    include: { section: true, academicYear: true },
+    orderBy: { enrolledAt: 'desc' },
+  });
+  const enrollment = enrollments.find((e) => e.status === 'ACTIVE') ?? null;
+  const left =
+    LEFT_SCHOOL.includes(student.status) ||
+    (!enrollment && LEFT_ENROLLMENT.includes(enrollments[0]?.status));
+
+  return {
+    enrollment,
+    visibleWhere: left ? null : buildStudentVisibleAssignmentsWhere(enrollment, student),
+  };
+}
+
+export async function loadVisibleAssignmentIds(
+  prisma: PrismaService,
+  student: StudentForCourseAccess,
+): Promise<string[]> {
+  const { visibleWhere } = await loadStudentCourseAccess(prisma, student);
+  if (!visibleWhere) return [];
+  const rows = await prisma.teacherAssignment.findMany({ where: visibleWhere, select: { id: true } });
+  return rows.map((r) => r.id);
 }

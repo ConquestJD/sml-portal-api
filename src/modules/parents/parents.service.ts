@@ -1,7 +1,8 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { hashPassword } from '../../common/utils/password.util';
-import { CreateParentDto, QueryParentsDto } from './dto/create-parent.dto';
+import { generateTemporaryPassword } from '../../common/utils/initial-password.util';
+import { CreateParentDto, QueryParentsDto, UpdateParentDto } from './dto/create-parent.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
 import { normalizeEmail } from '../../common/utils/username.util';
 import { allocateUsernameFromEmail, assertUsernameAndEmailAvailable } from '../../common/utils/user-lookup.util';
@@ -49,23 +50,20 @@ export class ParentsService {
       throw new BadRequestException('El correo es obligatorio: es el usuario de acceso al portal.');
     }
 
-    const dni = (dto.dni || '').replace(/\D/g, '');
-    if (dni.length < 8) {
-      throw new BadRequestException('El DNI es obligatorio y debe tener al menos 8 dígitos (también es la contraseña inicial).');
-    }
-
     const parentRole = await this.prisma.role.findUnique({ where: { name: 'PARENT' } });
     if (!parentRole) throw new BadRequestException('PARENT role not configured');
 
     const username = await allocateUsernameFromEmail(this.prisma, email);
     await assertUsernameAndEmailAvailable(this.prisma, username, email);
 
-    const passwordHash = await hashPassword(dni);
+    const tempPassword = generateTemporaryPassword();
+    const passwordHash = await hashPassword(tempPassword);
     const created = await this.prisma.user.create({
       data: {
         username,
         email,
         passwordHash,
+        mustChangePassword: true,
         firstName: dto.firstName,
         lastName: dto.lastName,
         phone: dto.phone,
@@ -98,7 +96,7 @@ export class ParentsService {
       },
     });
 
-    return parent;
+    return { ...parent, tempPassword };
   }
 
   async findOne(id: string) {
@@ -122,7 +120,7 @@ export class ParentsService {
     return parent;
   }
 
-  async update(id: string, dto: Partial<CreateParentDto>) {
+  async update(id: string, dto: UpdateParentDto) {
     const parent = await this.prisma.parent.findUnique({ where: { id } });
     if (!parent) throw new NotFoundException('Parent not found');
 

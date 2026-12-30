@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
-import { buildStudentVisibleAssignmentsWhere } from './student-course-access.helper';
+import { FAMILY_TASK_STATUS, loadStudentCourseAccess } from './student-course-access.helper';
+import { UpdateStudentSettingsDto } from './dto/student-portal.dto';
 import { buildPortalCourseUnitsView } from './portal-course-units.builder';
 
 @Injectable()
@@ -22,13 +23,8 @@ export class StudentPortalService {
 
   private async getStudentPortalContext(userId: string) {
     const student = await this.getStudentByUserId(userId);
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { studentId: student.id, status: 'ACTIVE' },
-      include: { section: true },
-      orderBy: { enrolledAt: 'desc' },
-    });
-    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, student);
-    return { student, enrollment, visibleWhere };
+    const access = await loadStudentCourseAccess(this.prisma, student);
+    return { student, ...access };
   }
 
   private async assertAssignmentAccess(
@@ -319,7 +315,7 @@ export class StudentPortalService {
       where: { AND: [{ id: assignmentId }, visibleWhere] },
       include: {
         course: true,
-        teacher: { include: { user: true } },
+        teacher: { include: { user: { select: { firstName: true, lastName: true, avatarUrl: true } } } },
         section: { include: { academicYear: true } },
       },
     });
@@ -379,7 +375,7 @@ export class StudentPortalService {
   async getCourseTasks(userId: string, assignmentId: string) {
     const { student } = await this.assertAssignmentAccess(userId, assignmentId);
     const tasks = await this.prisma.task.findMany({
-      where: { teacherAssignmentId: assignmentId },
+      where: { teacherAssignmentId: assignmentId, status: { in: FAMILY_TASK_STATUS } },
       include: {
         attachments: true,
         submissions: { where: { studentId: student.id } },
@@ -478,14 +474,11 @@ export class StudentPortalService {
     const { student, visibleWhere } = await this.getStudentPortalContext(userId);
     if (!visibleWhere) return [];
 
-    const assignmentIds = await this.prisma.teacherAssignment
-      .findMany({ where: visibleWhere, select: { id: true } })
-      .then((a) => a.map((x) => x.id));
-
-    const where: any = {
-      teacherAssignmentId: { in: assignmentIds },
+    // El curso pedido se busca dentro de los permitidos: nunca los sustituye.
+    const where: Prisma.TaskWhereInput = {
+      teacherAssignment: query.courseId ? { AND: [visibleWhere, { id: query.courseId }] } : visibleWhere,
+      status: { in: FAMILY_TASK_STATUS },
     };
-    if (query.courseId) where.teacherAssignmentId = query.courseId;
     if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
 
     const tasks = await this.prisma.task.findMany({
@@ -516,8 +509,8 @@ export class StudentPortalService {
     const { student, visibleWhere } = await this.getStudentPortalContext(userId);
     if (!visibleWhere) throw new ForbiddenException('Not enrolled');
 
-    const task = await this.prisma.task.findUnique({
-      where: { id: taskId },
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, status: { in: FAMILY_TASK_STATUS }, teacherAssignment: visibleWhere },
       include: {
         attachments: true,
         unit: true,
@@ -535,19 +528,13 @@ export class StudentPortalService {
     });
     if (!task) throw new NotFoundException('Task not found');
 
-    const ok = await this.prisma.teacherAssignment.findFirst({
-      where: { AND: [{ id: task.teacherAssignmentId }, visibleWhere] },
-      select: { id: true },
-    });
-    if (!ok) throw new NotFoundException('Task not found');
-
     return { ...task, mySubmission: task.submissions[0] ?? null };
   }
 
   async submitTask(userId: string, taskId: string, content: string | undefined, files?: Express.Multer.File[]) {
     const student = await this.getStudentByUserId(userId);
-    const task = await this.prisma.task.findUnique({
-      where: { id: taskId },
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, status: { in: FAMILY_TASK_STATUS } },
       select: { id: true, teacherAssignmentId: true, deliveryType: true, maxSubmissions: true },
     });
     if (!task) throw new NotFoundException('Task not found');
@@ -650,8 +637,8 @@ export class StudentPortalService {
   }
 
   async downloadTaskMaterial(userId: string, taskId: string, fileId: string): Promise<string> {
-    const task = await this.prisma.task.findUnique({
-      where: { id: taskId },
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, status: { in: FAMILY_TASK_STATUS } },
       select: { id: true, teacherAssignmentId: true },
     });
     if (!task) throw new NotFoundException('Task not found');
@@ -727,7 +714,7 @@ export class StudentPortalService {
   }
 
   async uploadProfilePhoto(userId: string, file: Express.Multer.File) {
-    const result = await this.r2.upload(file, `profiles/${userId}`);
+    const result = await this.r2.uploadPublic(file, `profiles/${userId}`);
     await this.prisma.user.update({ where: { id: userId }, data: { avatarUrl: result.url } });
     return { avatarUrl: result.url };
   }
@@ -737,8 +724,8 @@ export class StudentPortalService {
     return { notifications: true, language: 'es', theme: 'light' };
   }
 
-  async updateSettings(userId: string, settings: any) {
+  async updateSettings(userId: string, dto: UpdateStudentSettingsDto) {
     // TODO: Persist settings
-    return { ...settings, updatedAt: new Date() };
+    return { ...dto, updatedAt: new Date() };
   }
 }

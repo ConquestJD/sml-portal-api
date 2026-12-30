@@ -1,5 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { IsArray, IsDateString, IsEnum, IsIn, IsOptional, IsString } from 'class-validator';
 import { AnnouncementPriority, AnnouncementType } from '@prisma/client';
 
 export class CreateAnnouncementDto {
@@ -24,7 +24,7 @@ export class CreateAnnouncementDto {
   @ApiPropertyOptional({ type: [String], example: ['STUDENT', 'PARENT'] })
   @IsOptional()
   @IsArray()
-  @IsString({ each: true })
+  @IsIn(['STUDENT', 'PARENT', 'TEACHER', 'ADMIN'], { each: true })
   targetRoles?: string[];
 
   @ApiPropertyOptional()
@@ -37,6 +37,8 @@ export class CreateAnnouncementDto {
   @IsDateString()
   expiresAt?: string;
 }
+
+export class UpdateAnnouncementDto extends PartialType(CreateAnnouncementDto) {}
 
 export class QueryAnnouncementsDto {
   @ApiPropertyOptional({ enum: AnnouncementType })

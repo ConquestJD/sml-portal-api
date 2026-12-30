@@ -5,10 +5,11 @@ import { FilesService } from '../files/files.service';
 import {
   CreateAnnouncementDto,
   QueryAnnouncementsDto,
+  UpdateAnnouncementDto,
 } from './dto/create-announcement.dto';
 import { buildPaginationMeta, paginationToSkipTake } from '../../common/dtos/pagination.dto';
 import { Prisma } from '@prisma/client';
-import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
+import { audienceFor, readableBy } from './announcement-audience';
 
 @Injectable()
 export class AnnouncementsService {
@@ -18,110 +19,11 @@ export class AnnouncementsService {
     private r2: R2Service,
   ) {}
 
-  /**
-   * Mismas reglas que el portal alumno (`buildStudentVisibleAssignmentsWhere`):
-   * matrícula + coincidencia de grado/nivel con el curso, no solo `sectionId` + filtro manual.
-   */
-  private async visibleAssignmentIdsForStudent(userId: string): Promise<string[]> {
-    const student = await this.prisma.student.findUnique({
-      where: { userId },
-      include: {
-        enrollments: {
-          where: { status: 'ACTIVE' },
-          take: 1,
-          include: { section: true, academicYear: true },
-        },
-      },
-    });
-    if (!student) return [];
-
-    const en = student.enrollments[0];
-    const enrollmentForAccess = en
-      ? {
-          sectionId: en.sectionId,
-          academicYearId: en.academicYearId,
-          section: { grade: en.section.grade, level: en.section.level },
-        }
-      : null;
-
-    const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollmentForAccess, student);
-    if (!visibleWhere) return [];
-
-    const rows = await this.prisma.teacherAssignment.findMany({
-      where: visibleWhere,
-      select: { id: true },
-    });
-    return rows.map((r) => r.id);
-  }
-
-  private async visibleAssignmentIdsForParent(userId: string): Promise<string[]> {
-    const parent = await this.prisma.parent.findUnique({
-      where: { userId },
-      include: {
-        children: {
-          include: {
-            student: { select: { id: true, grade: true, level: true } },
-          },
-        },
-      },
-    });
-    if (!parent) return [];
-    const ids = new Set<string>();
-    for (const link of parent.children) {
-      const s = link.student;
-      const enrollment = await this.prisma.enrollment.findFirst({
-        where: { studentId: s.id, status: 'ACTIVE' },
-        include: { section: true },
-        orderBy: { enrolledAt: 'desc' },
-      });
-      const visibleWhere = buildStudentVisibleAssignmentsWhere(enrollment, s);
-      if (!visibleWhere) continue;
-      const rows = await this.prisma.teacherAssignment.findMany({
-        where: visibleWhere,
-        select: { id: true },
-      });
-      rows.forEach((r) => ids.add(r.id));
-    }
-    return [...ids];
-  }
-
   async findAll(query: QueryAnnouncementsDto, userId: string, userRole: string) {
     const { page = 1, pageSize = 20, type, priority, read, search } = query;
     const { skip, take } = paginationToSkipTake(Number(page), Number(pageSize));
-    const now = new Date();
 
-    const andParts: Prisma.AnnouncementWhereInput[] = [
-      {
-        OR: [{ publishedAt: null }, { publishedAt: { lte: now } }],
-      },
-      {
-        OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
-      },
-    ];
-
-    if (userRole === 'TEACHER') {
-      andParts.push({
-        OR: [{ targetRoles: { has: 'TEACHER' } }, { authorId: userId }],
-      });
-    } else {
-      andParts.push({ targetRoles: { has: userRole } });
-    }
-
-    if (userRole === 'STUDENT') {
-      const ids = await this.visibleAssignmentIdsForStudent(userId);
-      andParts.push(
-        ids.length > 0
-          ? { OR: [{ teacherAssignmentId: null }, { teacherAssignmentId: { in: ids } }] }
-          : { teacherAssignmentId: null },
-      );
-    } else if (userRole === 'PARENT') {
-      const ids = await this.visibleAssignmentIdsForParent(userId);
-      andParts.push(
-        ids.length > 0
-          ? { OR: [{ teacherAssignmentId: null }, { teacherAssignmentId: { in: ids } }] }
-          : { teacherAssignmentId: null },
-      );
-    }
+    const andParts: Prisma.AnnouncementWhereInput[] = [await audienceFor(this.prisma, userId, userRole)];
 
     if (type) andParts.push({ type });
     if (priority) andParts.push({ priority });
@@ -172,9 +74,9 @@ export class AnnouncementsService {
     return { success: true, data, meta: buildPaginationMeta(total, Number(page), Number(pageSize)) };
   }
 
-  async findOne(id: string, userId: string) {
-    const announcement = await this.prisma.announcement.findUnique({
-      where: { id },
+  async findOne(id: string, userId: string, userRole: string) {
+    const announcement = await this.prisma.announcement.findFirst({
+      where: { AND: [{ id }, await readableBy(this.prisma, userId, userRole)] },
       include: {
         author: { select: { firstName: true, lastName: true, avatarUrl: true } },
         attachments: true,
@@ -200,7 +102,10 @@ export class AnnouncementsService {
   async create(dto: CreateAnnouncementDto, authorId: string) {
     return this.prisma.announcement.create({
       data: {
-        ...dto,
+        title: dto.title,
+        content: dto.content,
+        type: dto.type,
+        priority: dto.priority,
         authorId,
         publishedAt: dto.publishedAt ? new Date(dto.publishedAt) : new Date(),
         expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
@@ -210,21 +115,20 @@ export class AnnouncementsService {
     });
   }
 
-  async update(id: string, dto: Partial<CreateAnnouncementDto>, userId: string, userRole: string) {
+  async update(id: string, dto: UpdateAnnouncementDto, userId: string, userRole: string) {
     await this.assertCanMutate(id, userId, userRole);
-    const data =
-      userRole === 'TEACHER'
-        ? {
-            title: dto.title,
-            content: dto.content,
-            type: dto.type,
-            priority: dto.priority,
-          }
-        : {
-            ...dto,
-            publishedAt: dto.publishedAt ? new Date(dto.publishedAt) : undefined,
-            expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
-          };
+    const data: Prisma.AnnouncementUpdateInput = {
+      title: dto.title,
+      content: dto.content,
+      type: dto.type,
+      priority: dto.priority,
+    };
+    // Destinatarios y fechas solo los cambia la administración.
+    if (userRole === 'ADMIN') {
+      data.targetRoles = dto.targetRoles;
+      if (dto.publishedAt) data.publishedAt = new Date(dto.publishedAt);
+      if (dto.expiresAt) data.expiresAt = new Date(dto.expiresAt);
+    }
     return this.prisma.announcement.update({ where: { id }, data });
   }
 
@@ -234,8 +138,11 @@ export class AnnouncementsService {
     return { message: 'Announcement deleted' };
   }
 
-  async markRead(id: string, userId: string) {
-    const a = await this.prisma.announcement.findUnique({ where: { id } });
+  async markRead(id: string, userId: string, userRole: string) {
+    const a = await this.prisma.announcement.findFirst({
+      where: { AND: [{ id }, await readableBy(this.prisma, userId, userRole)] },
+      select: { id: true },
+    });
     if (!a) throw new NotFoundException('Announcement not found');
 
     await this.prisma.announcementRead.upsert({
@@ -284,9 +191,17 @@ export class AnnouncementsService {
     }
   }
 
-  async downloadAttachment(announcementId: string, fileId: string): Promise<string> {
+  async downloadAttachment(
+    announcementId: string,
+    fileId: string,
+    userId: string,
+    userRole: string,
+  ): Promise<string> {
     const file = await this.prisma.fileObject.findFirst({
-      where: { id: fileId, announcementId },
+      where: {
+        id: fileId,
+        announcement: { AND: [{ id: announcementId }, await readableBy(this.prisma, userId, userRole)] },
+      },
     });
     if (!file) throw new NotFoundException('File not found');
     return this.r2.getPresignedUrl(file.bucketKey);

@@ -521,7 +521,8 @@ export class ReportsService {
     const status = this.enumOrUndefined(filters.status);
     const payments = await this.prisma.payment.findMany({
       where: {
-        studentId: { not: null },
+        // Lo cobrado a alumnos ya eliminados se conserva sin nombre y sigue contando en el total.
+        OR: [{ studentId: { not: null } }, { status: 'PAID' }],
         category: PENSION_CATEGORY,
         dueDate: { gte: year.startDate, lte: year.endDate },
         ...(status ? { status: status as never } : {}),
@@ -553,7 +554,7 @@ export class ReportsService {
     const rows = payments.map((p) => {
       const enrollment = p.student?.enrollments?.[0];
       return {
-        name: this.personName(p.student?.user),
+        name: p.student ? this.personName(p.student.user) : 'Alumno eliminado',
         grade: enrollment?.section?.grade || p.student?.grade || '',
         month: p.dueDate ? monthTitle(p.dueDate) : '—',
         amount: this.money(p.amount),

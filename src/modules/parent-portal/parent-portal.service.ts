@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FilesService } from '../files/files.service';
 import { R2Service } from '../files/r2.service';
-import { buildStudentVisibleAssignmentsWhere } from '../student-portal/student-course-access.helper';
+import { FAMILY_TASK_STATUS, loadStudentCourseAccess } from '../student-portal/student-course-access.helper';
 import { buildPortalCourseUnitsView } from '../student-portal/portal-course-units.builder';
 
 @Injectable()
@@ -35,17 +35,11 @@ export class ParentPortalService {
   private async getChildVisibleAssignmentsWhere(childId: string): Promise<Prisma.TeacherAssignmentWhereInput | null> {
     const student = await this.prisma.student.findUnique({
       where: { id: childId },
-      select: { id: true, grade: true, level: true },
+      select: { id: true, grade: true, level: true, status: true },
     });
     if (!student) return null;
-
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { studentId: childId, status: 'ACTIVE' },
-      include: { section: true },
-      orderBy: { enrolledAt: 'desc' },
-    });
-
-    return buildStudentVisibleAssignmentsWhere(enrollment, student);
+    const { visibleWhere } = await loadStudentCourseAccess(this.prisma, student);
+    return visibleWhere;
   }
 
   // ── CHILDREN ──────────────────────────────────────────────────────────────
@@ -104,7 +98,11 @@ export class ParentPortalService {
       where: { AND: [{ id: assignmentId }, visibleWhere] },
       include: {
         course: true,
-        teacher: { include: { user: true } },
+        teacher: {
+          include: {
+            user: { select: { firstName: true, lastName: true, email: true, phone: true, avatarUrl: true } },
+          },
+        },
         section: {
           select: {
             grade: true,
@@ -224,7 +222,7 @@ export class ParentPortalService {
     if (!ok) return [];
 
     const tasks = await this.prisma.task.findMany({
-      where: { teacherAssignmentId: assignmentId },
+      where: { teacherAssignmentId: assignmentId, status: { in: FAMILY_TASK_STATUS } },
       include: { submissions: { where: { studentId: childId } } },
       orderBy: { dueDate: 'asc' },
     });
@@ -244,7 +242,7 @@ export class ParentPortalService {
 
     const where: any = {
       teacherAssignmentId: { in: assignmentIds },
-      status: { in: ['PUBLISHED', 'CLOSED'] },
+      status: { in: FAMILY_TASK_STATUS },
     };
     if (query.search) where.title = { contains: query.search, mode: 'insensitive' };
 

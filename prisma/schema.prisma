@@ -55,6 +55,10 @@ model User {
   username     String      @unique
   email        String?     @unique
   passwordHash String
+  /// Sigue con la contraseña inicial (DNI) o una temporal: solo puede cambiarla.
+  mustChangePassword Boolean @default(false)
+  /// Aumenta al cambiar o restablecer la contraseña: los tokens emitidos antes dejan de valer.
+  tokenVersion Int         @default(0)
   firstName    String
   lastName     String
   phone        String?

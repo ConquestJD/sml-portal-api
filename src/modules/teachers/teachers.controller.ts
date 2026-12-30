@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { TeachersService } from './teachers.service';
-import { CreateTeacherDto, QueryTeachersDto } from './dto/create-teacher.dto';
+import { CreateTeacherDto, QueryTeachersDto, UpdateTeacherDto } from './dto/create-teacher.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '../../common/constants/roles.constant';
 import { IsOptional, IsString } from 'class-validator';
@@ -49,7 +49,7 @@ export class TeachersController {
 
   @Put(':id')
   @ApiOperation({ summary: 'Actualizar datos del profesor' })
-  update(@Param('id') id: string, @Body() dto: Partial<CreateTeacherDto>) {
+  update(@Param('id') id: string, @Body() dto: UpdateTeacherDto) {
     return this.teachersService.update(id, dto);
   }
 

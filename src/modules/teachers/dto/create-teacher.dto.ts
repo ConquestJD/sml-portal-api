@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 import { IsUsername, normalizeEmail, normalizeUsername } from '../../../common/utils/username.util';
@@ -19,7 +19,7 @@ export class CreateTeacherDto {
   email!: string;
 
   @ApiPropertyOptional({
-    description: 'Opcional e ignorado en el alta: la contraseña es el DNI del docente (solo dígitos).',
+    description: 'Opcional e ignorado en el alta: la contraseña temporal la genera el servidor.',
   })
   @IsOptional()
   @IsString()
@@ -35,7 +35,7 @@ export class CreateTeacherDto {
 
   @ApiProperty({
     example: '45678901',
-    description: 'DNI del docente. Obligatorio: también es la contraseña inicial (solo dígitos).',
+    description: 'DNI del docente. Obligatorio (solo dígitos).',
   })
   @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\D/g, '') : value))
   @IsString()
@@ -57,6 +57,8 @@ export class CreateTeacherDto {
   @IsString()
   bio?: string;
 }
+
+export class UpdateTeacherDto extends PartialType(CreateTeacherDto) {}
 
 export class QueryTeachersDto {
   @ApiPropertyOptional()

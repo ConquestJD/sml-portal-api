@@ -10,6 +10,11 @@ export class CreateTeacherAssignmentDto {
   @ApiPropertyOptional() @IsOptional() @IsString() academicYearId?: string;
 }
 
+export class UpdateTeacherAssignmentDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isActive?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() academicYearId?: string;
+}
+
 @Injectable()
 export class TeacherAssignmentsService {
   constructor(private prisma: PrismaService) {}
@@ -27,17 +32,22 @@ export class TeacherAssignmentsService {
 
   async create(dto: CreateTeacherAssignmentDto) {
     return this.prisma.teacherAssignment.create({
-      data: dto,
+      data: {
+        teacherId: dto.teacherId,
+        courseId: dto.courseId,
+        sectionId: dto.sectionId,
+        academicYearId: dto.academicYearId,
+      },
       include: { teacher: true, course: true, section: true },
     });
   }
 
-  async update(id: string, dto: { isActive?: boolean; academicYearId?: string }) {
+  async update(id: string, dto: UpdateTeacherAssignmentDto) {
     const assignment = await this.prisma.teacherAssignment.findUnique({ where: { id } });
     if (!assignment) throw new NotFoundException('Assignment not found');
     return this.prisma.teacherAssignment.update({
       where: { id },
-      data: dto,
+      data: { isActive: dto.isActive, academicYearId: dto.academicYearId },
       include: { teacher: true, course: true, section: true },
     });
   }

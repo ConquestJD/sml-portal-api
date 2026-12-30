@@ -68,7 +68,7 @@ export class EnrollmentsService {
     }
 
     const enrollment = await this.prisma.enrollment.create({
-      data: dto,
+      data: { studentId: dto.studentId, sectionId: dto.sectionId, academicYearId: dto.academicYearId },
       include: { student: true, section: true, academicYear: true },
     });
 
@@ -121,7 +121,7 @@ export class EnrollmentsService {
 
     return this.prisma.enrollment.update({
       where: { id },
-      data,
+      data: { status: data.status },
       include: { student: true, section: true, academicYear: true },
     });
   }
