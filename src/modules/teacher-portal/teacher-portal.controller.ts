@@ -183,6 +183,17 @@ export class TeacherPortalController {
     return this.service.gradeSubmission(user.sub, courseId, taskId, submissionId, body);
   }
 
+  @Delete('courses/:courseId/tasks/:taskId/submissions/:submissionId/grade')
+  @ApiOperation({ summary: 'Quitar la nota de una entrega (la entrega y sus archivos se conservan)' })
+  deleteSubmissionGrade(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('taskId') taskId: string,
+    @Param('submissionId') submissionId: string,
+  ) {
+    return this.service.deleteSubmissionGrade(user.sub, courseId, taskId, submissionId);
+  }
+
   @Post('courses/:courseId/tasks/:taskId/submissions/grade-student')
   @ApiOperation({ summary: 'Calificar por estudiante (tarea en clase sin entrega previa o actualizar nota)' })
   gradeStudentSubmission(
@@ -297,6 +308,16 @@ export class TeacherPortalController {
     return this.service.updateGrade(user.sub, courseId, gradeId, dto);
   }
 
+  @Delete('courses/:courseId/grades/:gradeId')
+  @ApiOperation({ summary: 'Eliminar nota de un bimestre' })
+  deleteGrade(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('gradeId') gradeId: string,
+  ) {
+    return this.service.deleteGrade(user.sub, courseId, gradeId);
+  }
+
   @Post('courses/:courseId/grades/bulk')
   @ApiOperation({ summary: 'Registrar notas de un bimestre en lote' })
   saveGradesBulk(@CurrentUser() user: JwtPayload, @Param('courseId') courseId: string, @Body() body: SaveGradesBulkDto) {
@@ -357,6 +378,17 @@ export class TeacherPortalController {
     @Body() body: SaveExamScoresDto,
   ) {
     return this.service.saveExamScores(user.sub, courseId, examId, body);
+  }
+
+  @Delete('courses/:courseId/exams/:examId/scores/:studentId')
+  @ApiOperation({ summary: 'Eliminar la nota de un alumno en un examen' })
+  deleteExamScore(
+    @CurrentUser() user: JwtPayload,
+    @Param('courseId') courseId: string,
+    @Param('examId') examId: string,
+    @Param('studentId') studentId: string,
+  ) {
+    return this.service.deleteExamScore(user.sub, courseId, examId, studentId);
   }
 
   // ── MATERIALS ──────────────────────────────────────────────────────────────

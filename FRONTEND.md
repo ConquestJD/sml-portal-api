@@ -685,7 +685,16 @@ Filtros GET: `grade`, `level`, `status` (`ACTIVE|INACTIVE|ARCHIVED`)
 }
 ```
 
-`status`: `ACTIVE | CLOSED | UPCOMING`
+`status`: `ACTIVE | CLOSED | UPCOMING` (por defecto `UPCOMING`)
+
+El año activo lo decide el administrador: ni la fecha, ni un arranque, ni un GET crean, abren o cierran años.
+Solo una base sin ningún año recibe el del calendario.
+
+Al guardar un año como `ACTIVE`, con `POST` o con `PUT /academic-years/:id`, los demás activos pasan a `CLOSED`
+y se crean sus cuatro bimestres si no tiene ninguno. No matricula a nadie: los alumnos se matriculan en el año
+nuevo con `POST /enrollments`. Reactivar a un alumno (`PATCH /students/:id/status`) solo le devuelve el acceso.
+
+Sin ningún año activo, `POST /students` responde 400.
 
 ### GET `/academic-years/:id/periods`
 
@@ -951,7 +960,15 @@ GET  /teacher/courses/:courseId/attendance/history
 GET  /teacher/courses/:courseId/grades
 POST /teacher/courses/:courseId/grades
 PUT  /teacher/courses/:courseId/grades/:gradeId
+DELETE /teacher/courses/:courseId/grades/:gradeId
+DELETE /teacher/courses/:courseId/exams/:examId/scores/:studentId
+DELETE /teacher/courses/:courseId/tasks/:taskId/submissions/:submissionId/grade
 ```
+
+**Borrar una nota:** las dos primeras responden `{ "deleted": true }`. La de tareas quita nota y comentario, conserva
+la entrega con sus archivos y responde la fila tal como queda en el listado de entregas: `status: "SUBMITTED"`, o
+`id: null` y `status: "PENDING"` si la fila de una tarea en clase solo existía por la nota. 404 si no hay nota que
+borrar o es de otro curso, examen o tarea; 403 si el curso no es del profesor.
 
 **Registrar nota:**
 

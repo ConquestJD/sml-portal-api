@@ -15,6 +15,7 @@ const dto: any = { firstName: 'Ana', lastName: 'Ficticia', dni: '70000001', grad
 function build() {
   const usernames: string[] = [];
   const prisma: any = {
+    academicYear: { findFirst: jest.fn().mockResolvedValue({ id: 'y1' }) },
     role: { findUnique: jest.fn().mockResolvedValue({ id: 'r1' }) },
     student: { findMany: jest.fn().mockResolvedValue([]) },
     user: {
